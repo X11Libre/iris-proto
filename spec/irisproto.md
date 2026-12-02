@@ -1112,6 +1112,16 @@ DRI2 Pixmap-drawable path as a direct-rendering FrontLeft buffer. This is a
 concrete path to audit across drivers, not proof that every DRI2 driver
 supports or reports every such write through Damage.
 
+The DRI3 `BufferFromPixmap` request is another exposure path: it accepts a
+client-owned Pixmap resource with write access, calls the screen's
+`dri3_fd_from_pixmap` hook, and sends the resulting storage FD to the client.
+A Composite-named Pixmap is such a client-owned resource. Where the DDX
+supports this export, the client can therefore retain a handle to the same
+backing storage independently of the Pixmap XID. Actual GPU write use depends
+on the imported format, modifiers, API, and driver, but the server cannot
+treat the exported FD as read-only or revoke it by invalidating the XID.
+
+
 The Context owner's Composite-redirection authority therefore does not imply
 exclusive write ownership of the source Pixmap. The initial IRIS profile
 must not assume that the source remains stable during a snapshot or that
