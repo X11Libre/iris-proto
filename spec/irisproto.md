@@ -608,9 +608,10 @@ not proposed; clients create a replacement description when semantics change.
 
 The proposed request set also includes operations to set, query, and detach
 the complete IRIS image association on a Pixmap. Setting the association
-names both a Pixel Format and an Image Description. The Pixel Format must be compatible with the Pixmap's screen, depth, and
-bits-per-pixel value, and the Image Description must be valid for the
-component model exposed by that format. The exact
+names both a Pixel Format and an Image Description. The Pixel Format
+must be compatible with the Pixmap's screen, depth, and bits-per-pixel value,
+and the Image Description must be valid for the component model exposed by
+that format. The exact
 validation rules for component counts, numeric types, and code-range
 semantics remain TBD. Setting an association atomically replaces any
 previous association. If validation fails, the existing association remains
