@@ -1091,7 +1091,7 @@ concurrent submissions when using this pattern. It therefore cannot be
 assumed to provide a race-free snapshot boundary for arbitrary X11 clients
 or explicit-sync producers. The backend must prove the required serialization
 for the actual producer path, or treat that Surface path as unsupported.
- Routine whole-context `glFinish()`
+Routine whole-context `glFinish()`
 must not be the default; whether a deliberately synchronous fallback is
 offered as a constrained compatibility mode remains TBD. The exact internal
 abstraction and backend capability negotiation remain TBD.
