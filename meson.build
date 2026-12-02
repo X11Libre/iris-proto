@@ -17,6 +17,11 @@ pkgconfig = import('pkgconfig')
 
 iris_inc = include_directories('include')
 
+install_data(
+  'spec/irisproto.txt',
+  install_dir: get_option('datadir') / 'doc' / 'iris-proto',
+)
+
 install_headers(
   'include/X11/iris/iris.h',
   subdir: 'X11/iris',

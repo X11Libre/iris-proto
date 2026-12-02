@@ -119,4 +119,4 @@ Until the specification explicitly marks an interface as stable, discuss propose
 
 ## License
 
-The protocol specification and accompanying files will carry an explicit license notice once the repository's licensing and contribution policy has been established.
+Files in this repository are available, at your option, under either the X11 License or the GNU Affero General Public License, version 3 or (at your option) any later version. See LICENSE and the SPDX identifiers in individual files.
