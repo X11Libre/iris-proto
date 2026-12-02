@@ -920,8 +920,12 @@ registration owner, regardless of whether it originated from
 
 The subscription is revoked when that manual registration is removed,
 including explicit unredirect, destruction of the owning Composite resource,
-client disconnect, or reparenting that removes the Window from the redirecting
-subwindow set. Window destruction also revokes the subscription. Revocation
+client disconnect, or reparenting that changes/removes the effective manual
+redirect owner. Reparenting must be evaluated after Composite has completed
+its old-parent removal and new-parent registration: if the same Context owner
+still holds the resulting per-Window manual registration, the subscription
+may remain; otherwise it is revoked. Window destruction also revokes the
+subscription. Revocation
 must stop new generation publication and acquisition immediately and discard
 unacquired generations. It must not invalidate an already acquired lease:
 the acquired generation retains its storage and metadata references until
