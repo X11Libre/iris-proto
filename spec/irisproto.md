@@ -1001,6 +1001,16 @@ and manage the accumulation entirely in IRIS. Do not use
 after the first notification can be silently coalesced forever and never
 schedule a new generation.
 
+The Xserver Damage implementation documents Window Damage as including
+damage to child Windows (it revalidates descendant GCs when a Window listener
+is registered). Consequently, a Window-level listener may conservatively
+schedule a parent Surface refresh when only a child changed. This is a
+false-positive invalidation, not a reason to include child pixels in the
+parent Surface. The initial full-transform profile can tolerate the extra
+work; a later optimization may use backing-Pixmap-level tracking with a
+carefully maintained registration across `SetWindowPixmap` changes.
+
+
 
 The Damage notification is a dirty indication, not a GPU-completion fence and
 not proof that every possible writer has reported its changes. Before reading
