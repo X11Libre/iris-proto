@@ -1997,10 +1997,29 @@ close or transfer the exported/imported handle exactly once. Do not assume
 that the generic secondary Pixmap destroy operation releases the primary
 reference.
 
-The modesetting `msSetSharedPixmapBacking()` path has distinct ordinary- and
-reverse-PRIME handle handling. Its FD ownership on each success and failure
-path must be audited separately before changing the generic helper's handle
-cleanup.
+The modesetting handle audit now establishes a concrete ordinary-PRIME
+failure leak and a different reverse-PRIME ownership rule:
+
+- `msSharePixmapBacking()` obtains an exported FD through
+  `glamor.shareable_fd_from_pixmap()`.
+- In ordinary PRIME, `msSetSharedPixmapBacking()` delegates to
+  `drmmode_SetSlaveBO()`. That function calls `gbm_back_bo_from_fd()`;
+  it closes `fd_handle` only after a successful import. If GBM import fails
+  (including the early `calloc()` failure in `gbm_back_bo_from_fd()`),
+  it returns FALSE without closing the FD. The caller therefore still has to
+  close it on that failure path.
+- In reverse PRIME, `msSetSharedPixmapBacking()` calls
+  `glamor.back_pixmap_from_fd()` and closes every non-`-1` FD immediately
+  after the call, regardless of the returned success value.
+
+The generic helper/DDX contract must therefore make FD ownership explicit:
+ordinary PRIME consumes the FD only on successful import, while the reverse
+path consumes it on both success and failure. A generic cleanup that closes
+on every failed `SetSharedPixmapBacking()` would double-close the reverse
+path; one that assumes every DDX consumes on failure leaks the ordinary-PRIME
+FD. Fix the contract or normalize ownership in the modesetting wrapper, then
+test each failure point (including the GBM allocation/import failures) in
+both PRIME modes.
 
 **Storage identity and generation**
 
