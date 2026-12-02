@@ -1934,9 +1934,22 @@ but it must:
 - ensure the callback only submits/exports pending work and cannot recursively
   trigger unsafe output flushing.
 
-The exact modesetting ScreenInit/CloseScreen registration and unwind sequence
-has not yet been audited. The pre-reply hook remains a viable candidate, not
-an implementation-ready guarantee.
+The modesetting lifecycle provides a concrete registration/unregistration
+location. ScreenInit installs the modesetting CloseScreen wrapper before it
+calls `ms_dri2_screen_init()`. CloseScreen calls `ms_dri2_close_screen()`
+before tearing down the remaining DRM/GLAMOR state, and that function
+currently delegates to `DRI2CloseScreen()`. A future callback can therefore
+be registered as part of successful `ms_dri2_screen_init()` and removed at
+the beginning of `ms_dri2_close_screen()`, before DRI2 and per-screen state
+are released. If callback registration fails after `DRI2ScreenInit()` has
+succeeded, the failure path must explicitly unwind DRI2 initialization rather
+than leave a partially initialized screen.
+
+No modesetting/GLAMOR registration on OS `FlushCallback` exists in the
+inspected tree. The pre-reply hook remains a viable integration candidate,
+not an implementation-ready guarantee: callback reentrancy and interactions
+with other callbacks (notably Record's output-flush callback) still require
+careful handling.
 
 
 ### 3.3. Output Color Capabilities
