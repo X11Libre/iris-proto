@@ -296,11 +296,12 @@ mastering-display or content-light metadata for a final composed frame must
 not be stored as properties of an individual source pixmap. Such metadata
 belongs to the separate, one-shot Frame Metadata association.
 
-Topics still to resolve include the exact description variants, predefined
-space registry, transfer-function registry and parameterization, numeric
-precision, code-range semantics, luminance references, alpha association,
-cross-client resource sharing, and the exact request encodings and error
-definitions for Pixmap association operations.
+Topics still to resolve include the exact description variants,
+predefined-space and transfer-function registries, transfer-function
+parameterization, numeric precision, code-range semantics, source-luminance
+scale representation, alpha association, cross-client resource sharing, and
+the exact request encodings and error definitions for Pixmap association
+operations.
 
 
 #### 3.2.4. Description Variants
@@ -314,7 +315,10 @@ from explicitly parameterized RGB encodings:
   predefined entry. Registry identifiers must retain their meaning across
   compatible protocol revisions.
 - A **parameterized RGB encoding** supplies the complete set of values
-  required by Sections 3.2.1 and 3.2.2. Omitting a required value must be an
+  required by Section 3.2.1, including its colorimetry, transfer semantics,
+  component code range, and any source-luminance scale defined by that
+  encoding. Storage layout and alpha association remain separate, as
+  described in Section 3.2.2. Omitting a required encoding value must be an
   error; the server must not fill it from the current output, desktop profile,
   or implementation-specific defaults.
 - An **ICC-based or profile-backed encoding** may be added as a distinct
