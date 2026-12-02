@@ -1091,6 +1091,37 @@ concurrent submissions when using this pattern. It therefore cannot be
 assumed to provide a race-free snapshot boundary for arbitrary X11 clients
 or explicit-sync producers. The backend must prove the required serialization
 for the actual producer path, or treat that Surface path as unsupported.
+
+There is also a potential writable-alias path in the current Xserver
+implementation that prevents assuming the redirected Window backing Pixmap
+is exclusively written by the server. `CompositeNameWindowPixmap` checks
+that the Window is viewable and Composite-redirected, then creates a Pixmap
+resource referring to the current `GetWindowPixmap()`; it does not check
+that the requesting client owns the Composite manual-redirection
+registration. The normal XACE resource-creation check still applies, but
+there is no built-in redirect-owner restriction in this path.
+
+The modesetting DRI2 implementation returns `GetWindowPixmap()` as the
+`DRI2BufferFrontLeft` backing Pixmap for Window drawables, and returns a
+drawable Pixmap itself for Pixmap drawables. DRI2's drawable validation
+accepts both Windows and Pixmaps. Its GetBuffers reply suppresses the real
+FrontLeft buffer only when the drawable is a Window; it does not suppress it
+for a Pixmap drawable. Consequently, a client that names a redirected
+Window's backing Pixmap can potentially reach that same storage through the
+DRI2 Pixmap-drawable path as a direct-rendering FrontLeft buffer. This is a
+concrete path to audit across drivers, not proof that every DRI2 driver
+supports or reports every such write through Damage.
+
+The Context owner's Composite-redirection authority therefore does not imply
+exclusive write ownership of the source Pixmap. The initial IRIS profile
+must not assume that the source remains stable during a snapshot or that
+Damage observes every write through an externally exposed alias. It must
+either establish and enforce the required write exclusion/serialization
+(including aliases or buffer exports created before subscription), or
+integrate a proven synchronization and dirty-reporting path for those
+writers. If neither is possible, that source path is unsupported. Pixmap
+references protect lifetime, not content against concurrent writes.
+
 Routine whole-context `glFinish()`
 must not be the default; whether a deliberately synchronous fallback is
 offered as a constrained compatibility mode remains TBD. The exact internal
