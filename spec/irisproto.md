@@ -754,6 +754,88 @@ work. Numeric identifier reuse, if any identifier is assigned by the eventual
 protocol, must not redirect an existing generation or consumer to a new
 object.
 
+**Provisional handoff model (not a frozen wire ABI).** The leading protocol
+design is a two-phase handoff carried by IRIS, without changing the existing
+Composite or Present wire protocols:
+
+1. A `BufferReady` notification announces an immutable generation and
+   carries no file descriptors. It may be delivered as an X Generic Event
+   so the full screen/window/epoch/generation identity is not truncated.
+2. The compositor issues `AcquireBuffer` for that exact generation. A
+   successful reply carries the buffer descriptor, DMA-BUF object FDs, and
+   one producer-fence FD. The generation becomes leased only when the
+   descriptor-bearing reply has been successfully published.
+3. After its final GPU read, the compositor issues `ReleaseBuffer` for the
+   same generation and supplies a release-fence FD. If it submitted no GPU
+   read, it must send an explicit `NO_USE` release with no FD. Missing
+   release is never interpreted as completion.
+
+The descriptor describes the actual exported storage: FourCC, modifier,
+dimensions, plane count, and per-plane object index, stride, and offset.
+Plane count and DMA-BUF object count are distinct; multiple planes may refer
+to one object. FD numbers are process-local transport handles, never values
+encoded in the ordinary X request payload.
+
+The generation identity must include the owning client connection epoch,
+screen, Window, and a monotonically increasing generation number. Generation
+numbers are not reused within an epoch. A new compositor connection or
+renegotiation receives a new epoch, so delayed events or releases cannot
+refer to a later generation. The exact client-visible context resource and
+wire representation of this identity remain open.
+
+**Logical and physical lifetimes are distinct.** A logical content generation
+identifies one immutable transformed image at a particular source sequence,
+size, and color-description revision. A physical buffer is an exportable
+allocation that may outlive that generation and may be reused for a later
+generation only after all consumer leases have been safely released. The
+server must not write into a published or leased physical buffer. A newer
+source update may supersede an unacquired generation, but an acquired
+generation remains valid until its matching release or safe quarantine.
+
+**Synchronization contract.** The producer fence covers all writes to the
+exported buffer and must be waited before compositor sampling. The consumer
+release fence covers every GPU queue/context that read the buffer. The server
+must import that fence and queue a GPU-side wait in the same ordered context
+or queue that will perform later writes before making the allocation reusable.
+A successful release result means that this ordering was established; it
+does not mean the GPU is already idle. If either fence direction cannot be
+verified end-to-end, the handoff is unsupported for that screen. Do not
+silently substitute implicit synchronization or a blocking CPU wait.
+
+A generation is not reusable merely because its XID or Window has been
+invalidated, its client disconnected, or a timeout elapsed. A disconnect
+invalidates the old connection epoch and stops new publication, but
+outstanding leases remain quarantined until a safe backend completion or
+destruction path is established. Failed or partial FD publication must close
+all FDs still owned by the sender and must not create a lease that the
+compositor could not have acquired.
+
+**FD transport compatibility.** FD passing follows the existing Xtrans/DIX
+connection-level FIFO semantics used by DRI3, including the established
+`SetReqFds()`, `ReadFdFromClient()`, and `WriteFdToClient()` patterns.
+IRIS does not define a second HDR-specific FD framing protocol, alter generic
+Xtrans/DIX behavior, or make DRI3 Pixmap resources or libdrm a generic DIX
+dependency. A transport without verified FD passing must report the
+compositor handoff unsupported; it must not send a descriptor without its
+FDs.
+
+**Provisional compositor authority.** A candidate v1 model uses an explicit,
+exclusive per-screen compositor claim, followed by per-Window subscription.
+The claiming client must also own Composite manual redirection for each
+subscribed Window. Automatic redirection, another client's manual redirect,
+and an unredirected Window do not establish authority. The
+`_NET_WM_CM_Sn` selection may help compositor discovery but is not server
+authorization. The exact claim resource, Composite-private owner check,
+PanoramiX/Xinerama behavior, and error mapping remain design work.
+
+The initial buffer-production candidate is a full-window transform into a
+fresh private destination for each published generation. Damage/Present
+updates may be coalesced before a transform begins; partial destination
+updates and copy-forward are deferred until immutable-generation and release
+handling are proven. Which source changes trigger generations in the initial
+profile remains open; Present-driven publication is the leading candidate,
+not an approved requirement.
+
 The Surface is deliberately separate from Composite's core Pixmap. This
 avoids making ordinary core drawing, GC, Render, DRI3, or Pixmap depth/BPP
 rules implicitly understand FP16. Extending the existing Composite backing
