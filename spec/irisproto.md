@@ -1343,10 +1343,12 @@ capability-gated per screen/driver, not assumed for every DDX:
   / `glFinish()` remains a blocking fallback, not the default.
 - EXA requires the source writes and snapshot copy to share the driver's
   ordered engine queue, or a completion wait before a CPU snapshot.
-  `exaMarkSync()` records a driver marker after asynchronous drawing and
-  `exaWaitSync()` calls the driver's `WaitMarker` before CPU code relies on
-  framebuffer contents. This is screen-wide completion, not a per-Pixmap
-  fence; no generic cross-engine dependency is provided by EXA.
+  EXA calls `exaMarkSync()` after ordinary accelerated operations; drivers
+  must also call it when their `UploadToScreen()` or `DownloadFromScreen()`
+  callbacks are asynchronous. `exaWaitSync()` calls the driver's
+  `WaitMarker` before CPU code relies on framebuffer contents. This is
+  screen-wide completion, not a per-Pixmap fence; no generic cross-engine
+  dependency is provided by EXA.
 - Vendor/private DDX, video-engine, or other asynchronous writer paths remain
   unsupported until the driver supplies both accurate dirty reporting and
   the required acquire-plus-exclusion/serialization guarantee.
