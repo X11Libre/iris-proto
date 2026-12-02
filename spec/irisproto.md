@@ -1211,7 +1211,7 @@ snapshot work. The IRIS listener must set `DamageSetReportAfterOp(TRUE)` so
 wrapped drawing operations notify it after their rendering commands have been
 submitted; manually reported paths must call `DamageRegionProcessPending()`
 after submission. This is a submission-order guarantee, not GPU completion.
- If more damage arrives after a snapshot copy has been queued,
+If more damage arrives after a snapshot copy has been queued,
 it belongs to a later revision and must schedule another snapshot; it must
 never modify the already queued snapshot or a transform consuming it. Every
 source-write path must report through Damage or a narrow internal dirty hook.
