@@ -863,7 +863,10 @@ generation.
   Already acquired leases retain their generation, storage, and metadata
   references until ReleaseBuffer establishes safe completion. If the client
   disconnects before release, those leases are quarantined until the backend
-  proves completion or safely destroys the underlying allocation.
+  proves completion or safely destroys the underlying allocation. The screen
+  claim may be granted to a new context without waiting for old leases to
+  drain; old lease records remain independently owned and cannot publish or
+  acquire new content.
 - Unsubscribing or losing Composite manual redirection revokes that Window's
   Surface and all unacquired generations. Acquired leases remain valid under
   the same lease-token rule. Destroying/recreating a Window with the same XID
