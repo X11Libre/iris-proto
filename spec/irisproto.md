@@ -1000,6 +1000,28 @@ a fresh private allocation; it is never an in-place update of a published or
 leased buffer. A transform is publishable only after its writes are complete
 and its producer synchronization is available.
 
+The current Xserver/glamor implementation illustrates why a generic
+"flush" must not be mistaken for completion: `glamor_block_handler()`
+calls `glamor_flush()`, which issues `glFlush()`; the X Sync fence wrapper
+also flushes pending GL work before triggering the fence. Neither operation
+waits for GPU completion. `glamor_finish()` calls `glFinish()`, which does
+wait, but it is a blocking whole-context operation and is not an acceptable
+default synchronization strategy for each Surface update.
+
+DRI3's current syncobj path provides timeline-point checks and sync-file
+import/export through backend-provided `dri3_syncobj` operations, and
+Present's synchronized request consumes those operations. This is useful
+evidence that the existing stack has explicit synchronization machinery on
+some drivers, but it is a DRI3-specific resource/API and is not universally
+available. IRIS must not make a DRI3 XID or Present request a prerequisite for
+Surface synchronization. A future implementation should use a narrow
+server-internal backend synchronization capability: same-queue ordering may
+be sufficient for server writes and the subsequent transform when proven to
+be the same ordered queue; cross-queue or external writes require an explicit
+fence that the backend can wait/import/export. If neither can be established,
+the affected Surface path is unsupported. The exact internal abstraction and
+backend capability negotiation remain TBD.
+
 The initial profile should conservatively perform a full-window transform for
 each published generation. Damage regions are useful for coalescing and
 avoiding work when no content changed, but partial destination updates,
