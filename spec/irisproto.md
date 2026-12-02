@@ -280,12 +280,34 @@ the Image Description:
 A Pixel Format definition must not duplicate the Image Description's
 colorimetry or transfer characteristics, nor replace X11's drawable and
 scanline storage rules. Existing Visual or PictFormat identities should be
-referenced when they fully express the required component mapping. Whether
-the IRIS Pixel Format is an inline descriptor, a reusable typed resource, or
-a reference to a future core/extension Visual representation remains TBD.
-Screen and depth compatibility, alpha handling, supported component types,
-and lifetime rules must also be specified before request encoding is
-finalized.
+referenced when they fully express the required component mapping. The initial model uses an immutable, reusable **Pixel Format resource** with
+its own X11 resource identifier. This avoids repeating component-layout
+descriptors for every Pixmap and gives the format an explicit lifetime. A
+Pixel Format is independent of an Image Description: the same component
+layout may be used with different color encodings, and one color encoding may
+be used with multiple compatible component layouts.
+
+A Pixel Format definition may either reference an existing X11 format
+identity that fully expresses the required component mapping (a supported
+core Visual or Render PictFormat), or provide an IRIS-defined component
+layout for formats those identities cannot express. The latter is required
+for formats such as floating-point RGB/ RGBA using IEEE 754 binary16
+components. A reference to a Visual or PictFormat remains subject to that
+identity's screen and depth constraints; an IRIS-defined layout must likewise
+be validated against the Pixmap's screen and depth when associated.
+
+The Pixel Format describes logical component extraction and numeric
+representation, not the physical byte order of the server's Pixmap storage.
+The exact relationship between logical component bit positions, X11 image
+byte/bitmap bit order, and server-internal Pixmap storage must be specified
+before explicit-layout wire fields are finalized. It must not be guessed from
+the target Window's Visual. Alpha presence is part of the component layout,
+but alpha association and the mathematical domain of premultiplication remain
+separate properties and are not defined by the Pixel Format itself.
+
+The exact predefined format registry, explicit component-layout schema,
+supported numeric types, screen/depth compatibility rules, and validation
+errors remain TBD.
 
 The association is explicit and replaceable. A Pixmap without an association
 is untagged under IRIS; the server must not silently assign sRGB, the current
@@ -293,8 +315,8 @@ output encoding, or another implementation default. Setting a new association
 replaces the previous one as one atomic server-side state change. If validation
 of the new association fails, the previous association remains unchanged. A
 separate detach operation removes the association and returns the Pixmap to
-the untagged state. A query operation reports the currently associated Image
-Description XID, or an explicit untagged result.
+the untagged state. A query operation reports the complete association, including both the
+Pixel Format and Image Description XIDs, or an explicit untagged result.
 
 The association is a property of the Pixmap resource, not of an individual
 window that happens to display it. If the same Pixmap is used in more than one
@@ -324,14 +346,13 @@ mastering-display or content-light metadata for a final composed frame must
 not be stored as properties of an individual source pixmap. Such metadata
 belongs to the separate, one-shot Frame Metadata association.
 
-Topics still to resolve include the exact description variants,
+Topics still to resolve include the exact Image Description variants,
 predefined-space and transfer-function registries, transfer-function
 parameterization, numeric precision, code-range semantics, alpha association,
-the pixel-interpretation binding required to map Pixmap storage to RGB
-components, IRIS-defined formats for layouts not expressible by core Visuals
-or Render PictFormats, supported Visual/Render format classes, colormap-
-dependent format semantics, cross-client resource sharing, and the exact
-request encodings and error definitions for Pixmap association operations.
+the Pixel Format registry and explicit-layout schema, supported Visual/Render
+format classes, colormap-dependent format semantics, cross-client resource
+sharing, and the exact request encodings and error definitions for Pixmap
+association operations.
 
 
 #### 3.2.4. Description Variants
@@ -367,6 +388,31 @@ There is no "unspecified" Image Description variant. Content for which no
 Image Description is associated remains untagged under IRIS; it is not
 silently assigned a predefined encoding. The exact initial registry contents,
 variant identifiers, extensibility rules, and error behavior remain TBD.
+
+#### 3.2.5. Pixel Format Resource Model
+
+A Pixel Format is a normal client-created, immutable X11 resource. It defines
+only the mapping from a logical pixel value to component values. It does not
+carry colorimetry, transfer characteristics, component code-range semantics,
+or alpha association. Its definition is complete at creation and cannot be
+modified; clients create a new Pixel Format when they need a different
+component layout or numeric representation.
+
+The resource may identify an existing core Visual or Render PictFormat, or
+contain an IRIS-defined component layout. Existing X11 identities are
+preferred when they express the required layout without loss. An explicit
+IRIS layout is used when existing identities are insufficient, including
+floating-point component representations. The format's compatibility with a
+particular Pixmap is checked when the association is set, not inferred from
+the Window that later presents the Pixmap.
+
+A Pixmap's IRIS image association is a pair consisting of one Pixel Format
+and one Image Description. The Pixel Format extracts the components; the
+Image Description gives the color meaning of the extracted color components.
+The pair is replaced or detached atomically. A Pixmap without the pair is
+untagged under IRIS. Alpha association, if later exposed, is separate from
+both reusable resources and belongs to the image-storage association or a
+future image-view object.
 
 ### 3.3. Output Color Capabilities
 
@@ -458,16 +504,21 @@ uses one or more of them together while rendering or presenting a frame.
 
 ### 3.6. Proposed Object and Reference Model
 
-The current model contains one reusable IRIS resource class and two
+The current model contains two reusable IRIS resource classes and two
 non-resource interfaces:
 
 - **Image Description resource:** allocated and owned using normal X11
   resource rules. The resource is immutable after creation. In the initial
   profile, its identifier may be associated only with Pixmaps owned by the
   same client. Destroying the resource invalidates its XID and removes every
-  Pixmap association to it; already accepted operations may retain independent
-  internal references to the immutable object until they finish or are
-  cancelled.
+  Pixmap association that refers to it; already accepted operations may
+  retain independent internal references to the immutable object until they
+  finish or are cancelled.
+- **Pixel Format resource:** allocated and owned using normal X11 resource
+  rules. It is immutable after creation and independently reusable. Destroying
+  it invalidates its XID and removes every Pixmap association that refers to
+  it; already accepted operations may retain independent internal references
+  until they finish or are cancelled.
 - **Output query interface:** accepts a RandR Output XID and returns a
   snapshot. It does not allocate an IRIS output object or create a second
   output identity namespace.
@@ -482,12 +533,16 @@ an IRIS resource identifier. Output identity already exists in RandR, while
 frame metadata is inherently tied to a single presentation operation.
 
 The initial image-storage association is attached to a Pixmap and does not
-introduce a second IRIS resource for the association itself. In the initial
-profile, the requesting client must own both the Pixmap and the Image
-Description. This avoids ambiguous lifetime and access behavior while the
-protocol's cross-client resource-sharing model is unspecified. The association
-holds an internal reference to its Image Description. The exact rules for
-future cross-client sharing remain to be specified.
+introduce a separate IRIS resource for the association itself. It contains
+both a Pixel Format and an Image Description. In the initial profile, the
+requesting client must own the Pixmap and both referenced resources. This
+avoids ambiguous lifetime and access behavior while the protocol's
+cross-client resource-sharing model is unspecified. The association holds
+internal references to both immutable resources. Destroying either resource
+invalidates the corresponding XID and detaches the complete Pixmap
+association; the other resource remains valid and may be used by other
+associations. The exact rules for future cross-client sharing remain to be
+specified.
 
 ## 4. Requests
 
@@ -508,25 +563,24 @@ server-selected defaults or mutable output state. A modification request is
 not proposed; clients create a replacement description when semantics change.
 
 The proposed request set also includes operations to set, query, and detach
-the Image Description association on a Pixmap. The final association model
-must identify both the Image Description and the pixel interpretation that
-maps the Pixmap's stored values to the described color components; a Pixmap
-and Image Description XID alone are not sufficient. The pixel-interpretation
-reference must be explicit and validated against the Pixmap's screen and
-depth. The exact reference type and whether it is carried directly by the
-association request or through a separate image-view resource remain TBD;
-see Section 3.2.2. Setting an association atomically replaces any previous
-association. If validation fails, the existing association remains
-unchanged. Querying reports the complete association, or an explicit
-untagged result. Detaching removes the association and is harmless when the
+the complete IRIS image association on a Pixmap. Setting the association
+names both a Pixel Format and an Image Description. The Pixel Format must be
+compatible with the Pixmap's screen and depth, and the Image Description
+must be valid for the component model exposed by that format. The exact
+validation rules for component counts, numeric types, and code-range
+semantics remain TBD. Setting an association atomically replaces any
+previous association. If validation fails, the existing association remains
+unchanged. Querying reports both resource XIDs, or an explicit untagged
+result. Detaching removes the complete association and is harmless when the
 Pixmap is already untagged. In the initial profile, the requesting client
-must own the Pixmap and Image Description resources. These operations are
-independent of Present and do not alter the Pixmap's storage format. Destroying an Image Description
-also removes all Pixmap associations to it, so subsequent queries report
-those Pixmaps as untagged. Association requests and resource destruction are
-ordered with other requests on the same X11 connection; a later request that
-consumes the Pixmap observes the state established by all earlier requests
-from that connection. Each consuming operation snapshots the association
+must own the Pixmap and both referenced resources. These operations are
+independent of Present and do not alter the Pixmap's X11 storage format.
+Destroying either referenced resource also removes all Pixmap associations
+that refer to it, so subsequent queries report those Pixmaps as untagged.
+Association requests and resource destruction are ordered with other
+requests on the same X11 connection; a later request that consumes the
+Pixmap observes the state established by all earlier requests from that
+connection. Each consuming operation snapshots the complete association
 when the server accepts that operation. Any alpha-association information
 remains distinct from the reusable color encoding and is not included in
 these operations in the initial model.
@@ -622,14 +676,40 @@ In the initial profile, a client may set, query, or detach an association
 only for Pixmaps and Image Descriptions it owns. Cross-client sharing and
 broader access checks remain future design work.
 
-### 7.2. Output Queries
+### 7.2. Pixel Format Resources
+
+Pixel Formats are normal client-created X11 resources. Their component
+mapping and numeric representation are immutable after successful creation.
+Their XIDs are destroyed explicitly or when their owning client disconnects.
+Invalidating the XID and releasing the underlying object are separate
+operations: destroying a Pixel Format immediately makes its XID unavailable
+for subsequent requests and removes every Pixmap association that refers to
+it. A subsequent query of any such Pixmap therefore reports it as untagged.
+The server must not require clients to detach all associations before
+destroying the format.
+
+Each Pixmap association holds an internal reference to its Pixel Format.
+Replacing or detaching the association releases the Pixmap's reference to
+the previous format; destroying the Pixmap releases its association. Destroying
+a Pixel Format detaches all Pixmaps that refer to it and releases those
+association references. The object itself is freed only after all internal
+references have been released. Operations accepted before the destroy request
+retain their own references and may complete or be cancelled using the
+immutable format, even though its XID is no longer valid. They must not
+resolve the XID again during execution.
+
+In the initial profile, a client may set, query, or detach an association
+only for Pixmaps and Pixel Format resources it owns. Cross-client sharing and
+broader access checks remain future design work.
+
+### 7.3. Output Queries
 
 Output query results do not create resources and have no independent lifetime.
 They describe the RandR Output identified by the supplied XID at query time.
 Clients use RandR notifications/configuration changes to know when to query
 again.
 
-### 7.3. Pending Frame Metadata
+### 7.4. Pending Frame Metadata
 
 A pending Frame Metadata association is temporary server-side state owned by
 the client that issued the attachment. It is keyed by client, Present window,
@@ -644,18 +724,19 @@ the number and total size of pending associations per client.
 Once consumed, the association cannot be reused, including after Present
 serial wraparound or reuse.
 
-### 7.4. Queued Work
+### 7.5. Queued Work
 
 When the server accepts an operation that reads a Pixmap, it snapshots the
-Pixmap's current Image Description association for that operation. The
-operation retains an internal reference to that immutable description until
-the operation completes or is cancelled. A later replacement, detach, or
-destruction of the Image Description XID affects only operations accepted
-after that state change; it must not retroactively change the interpretation
-of work already accepted by the server. Destroying the XID also detaches all
-Pixmap associations to the description, but does not revoke references held
-by already accepted operations. This rule applies to presentation operations
-as well as other server-side operations that consume Pixmap content.
+Pixmap's complete IRIS image association (Pixel Format and Image Description)
+for that operation. The operation retains internal references to both
+immutable resources until it completes or is cancelled. A later replacement,
+detach, or destruction of either resource's XID affects only operations
+accepted after that state change; it must not retroactively change the
+interpretation of work already accepted by the server. Destroying either XID
+also detaches all Pixmap associations that refer to it, but does not revoke
+references held by already accepted operations. This rule applies to
+presentation operations as well as other server-side operations that consume
+Pixmap content.
 
 Frame Metadata has its own one-shot lifetime and is retained independently
 until its matching Present operation completes or is cancelled. Destroying a
