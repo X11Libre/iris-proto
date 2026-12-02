@@ -226,6 +226,36 @@ space registry, transfer-function registry and parameterization, numeric
 precision, code-range semantics, luminance references, alpha association,
 resource sharing, and the precise image-storage association.
 
+
+#### 3.2.4. Description Variants
+
+The initial protocol model should distinguish complete predefined encodings
+from explicitly parameterized RGB encodings:
+
+- A **predefined encoding** refers to one registered definition whose
+  colorimetry, transfer characteristics, code range, and luminance semantics
+  are fixed together. A client cannot override individual parts of a
+  predefined entry. Registry identifiers must retain their meaning across
+  compatible protocol revisions.
+- A **parameterized RGB encoding** supplies the complete set of values
+  required by Sections 3.2.1 and 3.2.2. Omitting a required value must be an
+  error; the server must not fill it from the current output, desktop profile,
+  or implementation-specific defaults.
+- An **ICC-based or profile-backed encoding** may be added as a distinct
+  variant in a later profile. It must define profile transport, size limits,
+  validation, and profile lifetime explicitly; it must not be represented as
+  an underspecified RGB encoding with hidden server-side profile state.
+- Other component models, including YCbCr, may be added as distinct typed
+  variants. They must define their own component interpretation, matrix or
+  conversion model, range, chroma sampling/siting, and transfer semantics.
+  They must not be forced into the RGB parameter set or inferred solely from
+  a pixmap's storage layout.
+
+There is no "unspecified" Image Description variant. Content for which no
+Image Description is associated remains untagged under IRIS; it is not
+silently assigned a predefined encoding. The exact initial registry contents,
+variant identifiers, extensibility rules, and error behavior remain TBD.
+
 ### 3.3. Output Color Capabilities
 
 Output Color Capabilities describe what a display output can support and
