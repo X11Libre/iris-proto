@@ -1896,31 +1896,152 @@ physical backing outside this modesetting DRI2 callback.
 
 #### 3.2.9.2. Storage replacement and teardown constraints
 
-`DRI2UpdatePrime()` caches the secondary alias by comparing its
-`primary_pixmap` pointer with the current primary Pixmap. When the pointer
-changes, it explicitly calls `PixmapUnshareSecondaryPixmap()`, drops both
-Pixmap references, and creates a new alias. A storage record therefore has
-to follow the lifetime of the backing and both aliases; it must not be
-re-keyed to a new Pixmap merely because the Window still has the same XID.
+The synchronization object must follow the lifetime of the *physical backing*,
+not the Window XID, DRI2 drawable, or Pixmap pointer alone. The following
+source-level details constrain that design (Xserver master
+`366434b94001037a44f598a2fe084e2be297d524`).
 
-The redirected primary Pixmap is per DRI2 drawable. When its dimensions or
-depth no longer match, the current code allocates a replacement and updates
-`pPriv->redirectpixmap` after `ReplaceScanoutPixmap()` succeeds. The
-audited path does not visibly detach/destroy the previous redirect Pixmap
-before overwriting that pointer. This needs a separate lifecycle review and
-must not be hidden by the fence implementation. Drawable teardown also
-destroys the cached primary and secondary Pixmaps directly; the precise
-DDX cleanup semantics for that path, including any in-flight GPU work, must
-be verified before releasing storage-scoped fence state.
+**Current DRI2 alias ownership**
 
-A stable Pixmap pointer is a useful identity only while the driver guarantees
-that its physical backing cannot be silently replaced in place. The
-modesetting DRI2 path should either enforce that invariant for the lifetime
-of the redirected Pixmap or expose a backing-generation/storage identity
-that changes whenever the BO changes. Pending writer and snapshot fences
-must retain the old storage record until both queue dependencies have
-completed, even if the Window's XID or current Pixmap association is
-invalidated.
+- `PixmapShareToSecondary(primary, secondary)` creates a secondary Pixmap,
+  increments `primary->refcnt`, and stores `secondary_pixmap->primary_pixmap`.
+  That increment is an additional primary reference owned by the sharing
+  relationship; it is not the DRI2 redirect-Pixmap's original reference.
+- When a cached alias becomes stale, `DRI2UpdatePrime()` calls
+  `PixmapUnshareSecondaryPixmap()`, calls `dixDestroyPixmap()` once on the
+  old primary, destroys the secondary Pixmap, and clears the alias pointer.
+  The one primary unref balances the sharing relationship when the primary
+  is otherwise owned by the screen/window.
+- A DRI2 redirect Pixmap created by `DRI2UpdatePrime()` has its own original
+  reference, held through `pPriv->redirectpixmap`. Sharing it adds a second
+  reference. These two ownership roles must not be conflated.
+
+**Redirect replacement finding**
+
+When redirect dimensions or depth no longer match, `DRI2UpdatePrime()`
+creates a new Pixmap and calls `ReplaceScanoutPixmap(drawable, new, TRUE)`.
+On success it overwrites `pPriv->redirectpixmap` with the new pointer.
+`RRReplaceScanoutPixmap()` updates the affected CRTC scanout-Pixmap pointers
+and applies the CRTC update; it does not destroy or unref the old Pixmap.
+
+The old redirect pointer is not saved across this assignment. If an old
+secondary alias exists, the subsequent stale-alias path releases the
+sharing-reference on the old primary and destroys the secondary Pixmap, but
+does not release the old redirect Pixmap's original DRI2-owned reference.
+If alias creation had previously failed and no secondary alias exists, the
+old redirect Pixmap's original reference is likewise lost. This is a
+Pixmap-reference leak in the inspected replacement path, not merely an
+unproven fence-lifetime concern.
+
+The replacement must become transactional:
+
+1. Keep the old redirect pointer and its storage record locally.
+2. Allocate and fully initialize the candidate new Pixmap.
+3. Attempt `ReplaceScanoutPixmap(drawable, new, TRUE)`; on failure, destroy
+   only the candidate and leave the old redirect/alias/storage association
+   intact.
+4. Once replacement succeeds, publish the new redirect pointer and retire
+   the old alias and redirect ownership explicitly. The alias's shared
+   reference and the redirect's original reference are separate unrefs.
+5. Do not release the old physical backing until both its GPU dependencies
+   and any scanout/KMS use have completed. A successful CRTC pointer update
+   is not, by itself, proof that every previously queued GPU operation or
+   display-engine use has retired.
+
+The path where the Window stops using the screen Pixmap also disables the
+redirect scanout and destroys the redirect Pixmap while the cached secondary
+alias can still exist until the later stale-alias check. This ordering must
+be routed through the same retire mechanism rather than freeing the backing
+as a side effect of dropping the DRI2 owner reference.
+
+**Drawable teardown and shared-backing detach**
+
+`DRI2DestroyDrawable()` currently destroys the cached primary sharing
+reference and secondary Pixmap, then destroys the current redirect Pixmap
+after disabling its scanout. Unlike the stale-alias path and RandR's
+`rrDestroySharedPixmap()`, this DRI2 teardown path does not explicitly call
+`PixmapUnshareSecondaryPixmap()` before destroying the secondary Pixmap.
+The exact modesetting/GLAMOR `DestroyPixmap` semantics for an imported shared
+backing must be checked before deciding whether this is safe or whether an
+explicit `SetSharedPixmapBacking(..., -1)` detach is required. Do not blindly
+add that call: reverse-PRIME and ordinary PRIME modes have different
+`SetSharedPixmapBacking` handling and must both be verified.
+
+There is also a generic helper failure-path item: `PixmapShareToSecondary()`
+increments the primary reference before `SetSharedPixmapBacking()` succeeds.
+If that operation fails, the helper destroys the secondary Pixmap but has no
+visible matching primary unref. Verify the DDX destroy contract and correct
+the ownership unwind so failed alias creation cannot leak the primary
+reference or the exported/imported backing handle.
+
+**Storage identity and generation**
+
+A Pixmap pointer alone is not a universal storage identity. GLAMOR contains
+`glamor_egl_exchange_buffers()`, which exchanges FBO and EGLImage/type
+associations between two Pixmap objects without changing their Pixmap
+addresses. If that operation can affect a DRI2-shared Pixmap, a record keyed
+only by Pixmap pointer would silently continue to refer to the old storage.
+
+The implementation must use a stable backing identity plus a generation, or
+prove that every in-place backing replacement is excluded for the lifetime
+of a published DRI2 PRIME alias. Any import, BO/FBO/EGLImage exchange,
+reallocation, or backing replacement that changes the storage association
+must either:
+- create a new storage record and retire the previous generation; or
+- be prohibited while that Pixmap generation is shared or has in-flight
+  writer/snapshot/display-engine references.
+
+The generation belongs to the backing association, not the Window. Pixmap
+object references alone are insufficient if the driver can replace the BO
+behind a still-live Pixmap pointer.
+
+**Required storage-record lifecycle**
+
+Use a refcounted storage record with at least these logical ownerships:
+- current DRI2 redirect/alias association;
+- secondary imported-alias lifetime;
+- queued secondary-writer work;
+- queued primary-snapshot read work;
+- outstanding scanout/KMS use, where applicable.
+
+The record tracks its backing identity/generation, the primary and secondary
+Pixmap associations (with explicit Pixmap references where required), the
+last secondary-writer fence, the last primary-snapshot-completion fence, and
+whether it is current or retired. A Window/XID destruction or redirect
+replacement removes the current association; it does not destroy a retired
+record while any queue or scanout reference remains.
+
+For each generation, ordering is:
+1. Before a new secondary FrontLeft write, enqueue a wait on the last primary
+   snapshot-completion fence.
+2. Queue the write, flush the secondary context, and publish its writer fence.
+3. The primary snapshot waits on that writer fence before reading.
+4. After the snapshot has finished reading, publish its completion fence.
+5. Retain both dependencies and the backing until all consumers have retired;
+   then close fence FDs and release Pixmap/BO references.
+
+Fence FDs are resources with explicit ownership. Importing an FD into EGL
+transfers ownership only on successful import according to the extension
+contract; duplicate an FD when the storage record must retain one while a
+separate import consumes another. Every failed import/export and every
+partial initialization path must leave exactly one clearly owned FD or close
+it.
+
+If any required wait/fence operation or storage-record allocation fails, do
+not silently continue with an unsynchronized shared-backing access. Use a
+proven synchronous fallback (including waiting for the opposite queue and
+finishing the local context) or fail closed by disabling/rejecting this
+Surface path before it becomes active. Since the DDX CopyRegion callback is
+void, the implementation must define and test this failure behavior rather
+than assuming it can propagate an error to the DRI2 caller.
+
+Required lifecycle tests include: successful and failed alias creation;
+redirect replacement with and without a cached alias; resize/depth change;
+transition away from the screen Pixmap; drawable destruction with both queue
+fences outstanding; storage-generation change behind a stable Pixmap pointer;
+scanout replacement while the old backing is still in use; both ordinary
+PRIME and reverse-PRIME detach/destruction; and allocation/import/export
+failure at each transition.
 
 #### 3.2.9.3. FlushCallback registration lifecycle
 
