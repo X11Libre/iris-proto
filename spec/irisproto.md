@@ -821,15 +821,25 @@ dependency. A transport without verified FD passing must report the
 compositor handoff unsupported; it must not send a descriptor without its
 FDs.
 
-**Preferred identity and ownership proposal (not owner-approved or wire-frozen).**
+**Compositor Context identity and ownership model.** The owner has approved
+that context creation and acquisition of the compositor claim are one atomic
+operation. The owner also states the intended Xinerama model: a logical
+Xinerama screen should behave as one large screen. Detailed Xinerama server
+plumbing is deferred. The remaining identity and authorization details below
+are the preferred proposal, not yet fully approved or wire-frozen.
+
 Use a client-owned **Compositor Context resource** as the public authority
 handle, but do not create a separate public XID for each Surface or content
 generation.
 
-- Creating a context binds it to exactly one X screen and atomically claims
-  the compositor role for that screen. At most one active context may own a
-  screen. A client needing compositor access on multiple X screens creates
-  one context per screen. A failed claim creates no partially active context.
+- Creating a context binds it to exactly one logical X screen and atomically
+  claims the compositor role for that screen. Resource allocation, internal
+  context initialization, and claim acquisition form one transaction: if
+  any step fails, no context XID or claim is left behind. At most one active
+  context may own a logical screen. Under Xinerama, the intended public model
+  is one context for the unified logical screen, not one context per physical
+  head; RandR outputs remain the individual output identities. A client
+  spanning genuinely separate X screens creates one context per screen.
 - The context is a normal client-owned X11 resource. Its XID is the handle
   used by requests to subscribe to Windows and acquire announced generations.
   The server-side context records the owning client connection and a
@@ -873,9 +883,11 @@ generation.
   creates a new Window lifetime and cannot alias the old subscription or
   generation.
 - Context creation, claim acquisition, subscription, and revocation are
-  serialized by the server. A context must not become visible as the screen
-  owner until its resource and all required internal state have been
-  allocated successfully.
+  serialized by the server. The create-and-claim operation commits the
+  resource and screen ownership together; the server must not expose either
+  half of the operation if the other half fails. Destroying the context
+  releases the screen claim immediately, independently of outstanding old
+  leases; no separate claim-release request is currently proposed.
 
 This proposal deliberately separates three identities: the context resource
 is the public authority/ownership handle; the generation number identifies
@@ -885,14 +897,15 @@ internal generation and physical-allocation reclamation. Exact request
 semantics, error precedence, generation exhaustion behavior, and whether
 screen claim release is explicit or only context destruction remain TBD.
 
-**Provisional compositor authority.** A candidate v1 model uses an explicit,
-exclusive per-screen compositor claim, followed by per-Window subscription.
+**Provisional per-Window authorization.** The approved atomic Context create
+operation establishes the exclusive per-logical-screen compositor claim.
+Each subsequent per-Window subscription still needs a separate authorization check.
 The claiming client must also own Composite manual redirection for each
 subscribed Window. Automatic redirection, another client's manual redirect,
 and an unredirected Window do not establish authority. The
 `_NET_WM_CM_Sn` selection may help compositor discovery but is not server
-authorization. The exact claim resource, Composite-private owner check,
-PanoramiX/Xinerama behavior, and error mapping remain design work.
+authorization. The exact Composite-private owner check, PanoramiX/Xinerama implementation
+mapping, and error mapping remain design work.
 
 The initial buffer-production candidate is a full-window transform into a
 fresh private destination for each published generation. Damage/Present
@@ -910,10 +923,10 @@ those interfaces and is not part of this design.
 
 The architectural separation is decided, but the following protocol details
 remain open and must not be inferred from this section:
-- whether a Surface is created explicitly or exists as server-managed
-  Window-associated state while a compositor is subscribed;
 - how the compositor proves ownership of Composite redirection and obtains
   authorization to subscribe;
+- exact Xinerama/PanoramiX mapping from the logical screen to underlying
+  ScreenRec/output objects;
 - how generations are announced, acquired, superseded, and released,
   including fences, resize, and consumer disconnect;
 - which Window content changes publish generations in the initial profile.
