@@ -1003,10 +1003,22 @@ and its producer synchronization is available.
 The current Xserver/glamor implementation illustrates why a generic
 "flush" must not be mistaken for completion: `glamor_block_handler()`
 calls `glamor_flush()`, which issues `glFlush()`; the X Sync fence wrapper
-also flushes pending GL work before triggering the fence. Neither operation
-waits for GPU completion. `glamor_finish()` calls `glFinish()`, which does
-wait, but it is a blocking whole-context operation and is not an acceptable
-default synchronization strategy for each Surface update.
+also flushes pending GL work before triggering the underlying X Sync fence.
+Neither operation by itself waits for GPU completion.
+
+There is, however, an existing asynchronous completion primitive for
+glamor's own EGL/GL command stream: `glamor_egl_flush_fence_fd()` creates an
+EGL native fence (`EGL_ANDROID_native_fence_sync` plus
+`EGL_KHR_fence_sync`), flushes the GL stream so the fence is submitted, and
+exports a `sync_file` FD. The FD signals when the preceding GL work completes.
+The modesetting Present implementation already uses this helper for fenced
+copies; if the helper is unavailable or fails, that caller falls back to
+blocking `glamor_finish()`/`glFinish()`. This demonstrates a usable
+non-blocking producer-fence mechanism for work ordered in glamor's own
+context, but it does not prove that writes submitted through another GL
+context, a client's DRI3 queue, a video engine, or a driver-private path are
+ordered before that context's fence. Those producers need an explicit
+imported/acquire dependency or another backend-proven ordering guarantee.
 
 DRI3's current syncobj path provides timeline-point checks and sync-file
 import/export through backend-provided `dri3_syncobj` operations, and
@@ -1015,12 +1027,14 @@ evidence that the existing stack has explicit synchronization machinery on
 some drivers, but it is a DRI3-specific resource/API and is not universally
 available. IRIS must not make a DRI3 XID or Present request a prerequisite for
 Surface synchronization. A future implementation should use a narrow
-server-internal backend synchronization capability: same-queue ordering may
-be sufficient for server writes and the subsequent transform when proven to
-be the same ordered queue; cross-queue or external writes require an explicit
-fence that the backend can wait/import/export. If neither can be established,
-the affected Surface path is unsupported. The exact internal abstraction and
-backend capability negotiation remain TBD.
+server-internal backend synchronization capability: same-context/queue
+ordering plus an exported native fence may cover glamor-originated work;
+cross-queue or external writes require an explicit fence that the backend can
+wait/import or chain into the transform. If neither can be established, the
+affected Surface path is unsupported. Routine whole-context `glFinish()`
+must not be the default; whether a deliberately synchronous fallback is
+offered as a constrained compatibility mode remains TBD. The exact internal
+abstraction and backend capability negotiation remain TBD.
 
 The initial profile should conservatively perform a full-window transform for
 each published generation. Damage regions are useful for coalescing and
