@@ -63,8 +63,44 @@ identities; the exact required RandR version and behavior are TBD.
 
 ### 3.1. General Model
 
-Describe the relationship between clients, the X server, reusable IRIS
-resources, RandR outputs, and presentation operations.
+IRIS separates three questions that are related during rendering but have
+different subjects and lifetimes:
+
+1. **What do the source image samples mean?** An Image Description expresses
+   the color interpretation of image content. It is reusable and independent
+   of any particular output or presentation operation.
+2. **What can the destination output support, and what state is active?**
+   Output Color Capabilities are queried using the existing RandR Output XID.
+   They describe the destination and do not identify or describe source
+   content.
+3. **What metadata applies to this particular presented frame?** Frame
+   Metadata is associated with one Present operation and describes the final
+   composed output frame at the presentation boundary.
+
+The intended relationship is:
+
+- A client creates an Image Description and, when the relevant association
+  mechanism is specified, associates it with image storage such as a pixmap.
+- The server and/or compositor can use that description when interpreting
+  the source content. IRIS does not prescribe where color transforms execute.
+- A client independently queries the relevant RandR Output XID to discover
+  output capabilities and state.
+- For a frame that requires output-frame metadata, the client attaches
+  Frame Metadata to the exact Present operation. The server validates and
+  consumes that one-shot association when processing the matching Present
+  request.
+- The presentation implementation combines the source content, output
+  context, and frame-specific metadata as appropriate. The protocol does not
+  imply that source metadata can be copied unchanged to the final frame.
+
+Image Description and Output queries are not intrinsically tied to Present.
+Only Frame Metadata attachment and other presentation-specific operations
+require Present to be available.
+
+This model describes protocol semantics, not a mandatory rendering pipeline.
+It does not require the server, compositor, GPU, or display hardware to
+perform a particular transformation, provided the implementation preserves
+the declared color semantics and the presentation contract.
 
 ### 3.2. Image Color Descriptions
 
