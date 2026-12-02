@@ -1870,14 +1870,19 @@ The in-tree writer-path audit narrows the candidate's scope:
   `DRI2BufferFakeFrontLeft` remains the secondary-local DRI2 buffer.
   Copies from FakeFrontLeft *to* FrontLeft still enter the shared-alias
   path because the destination is FrontLeft.
-- The generic in-tree FrontLeft copy producers all converge on
-  `DRI2CopyRegion()`: the client CopyRegion request, initial FakeFrontLeft
-  population after buffer allocation, the FakeFrontLeft-to-FrontLeft copy
-  on swap completion, and the PRIME BackLeft-to-FrontLeft blit path.
-  The PRIME swap path is a blit because `pPriv->prime_id` disables the
-  scheduled-swap path. Thus, for the audited modesetting DRI2 PRIME case,
-  the DDX `CopyRegion2` callback is a viable choke point for server-mediated
-  writes to the shared FrontLeft alias.
+- The DRI2 protocol CopyRegion request and the PRIME
+  `DRI2SwapBuffers()` BackLeft-to-FrontLeft blit converge on
+  `DRI2CopyRegion()`. The PRIME swap path is a blit because
+  `pPriv->prime_id` disables the scheduled-swap path. The GLX DRI2 loader
+  also calls `DRI2CopyRegion()` directly through `copy_box()`: its
+  CopySubBuffer callback writes BackLeft to FrontLeft, its WaitGL callback
+  writes FakeFrontLeft to FrontLeft, and its DRI2 loader
+  `dri2FlushFrontBuffer()` callback also writes FakeFrontLeft to FrontLeft.
+  By contrast, initial FakeFrontLeft population, swap-completion
+  FakeFrontLeft refresh, and GLX WaitX copy FrontLeft to FakeFrontLeft and
+  are reads from the shared backing, not writers to it. All audited
+  FrontLeft writes still converge on the DDX `CopyRegion2` callback, but
+  not all are initiated by the DRI2 protocol request path.
 - The separate RandR shared-scanout path is not the same backing object:
   it creates its own primary/secondary Pixmap pair and updates it through
   `PixmapStartDirtyTracking()` / `PixmapSyncDirtyHelper()`. It must not be
@@ -1922,9 +1927,28 @@ invalidated.
 The OS `FlushCallback` is a global callback list. `FlushClient()` invokes
 it only when a client has buffered output, immediately before writing that
 output. The Record extension already registers and unregisters a callback
-on this list with `AddCallback()` / `DeleteCallback()`. A modesetting
-implementation can therefore register one callback per participating Screen,
-but it must:
+on this list with `AddCallback()` / `DeleteCallback()`. This is not a
+complete DRI2 PRIME writer boundary: GLX DRI2 invokes `DRI2CopyRegion()`
+through `copy_box()` from `__glXDRIdrawableCopySubBuffer()`,
+`__glXDRIdrawableWaitGL()`, and `dri2FlushFrontBuffer()`. The GLX
+WaitGL and CopySubBufferMESA request handlers return `Success` without
+queuing a reply, and the loader flush callback is not tied to client output.
+Consequently, no `FlushClient()` call is guaranteed before the client or
+driver continues. A modesetting implementation must not rely on the global
+callback as the sole writer submission boundary.
+
+The robust candidate is to establish the writer fence in the DDX
+`ms_dri2_copy_region2()` path itself, after queuing a FrontLeft-destination
+CopyArea and before returning to its caller: flush the secondary GLAMOR
+context and export a fence for that write. The reverse primary-snapshot
+completion wait must still be enqueued before the CopyArea. This handles
+protocol and GLX-internal callsites uniformly, at the cost of potentially
+exporting more fences. Batching is valid only if a separate explicit
+boundary is proven to cover every caller; the OS `FlushCallback` alone
+does not. A callback registered there may remain an optimization for
+protocol-output paths, not a correctness prerequisite.
+
+If an implementation nevertheless registers a global callback, it must:
 
 - keep callback data valid for the entire registration lifetime;
 - unregister it in the Screen close path before freeing per-screen state;
