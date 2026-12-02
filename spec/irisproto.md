@@ -1289,15 +1289,15 @@ conservative/geometry damage. IRIS itself should use the explicit
 Append/ProcessPending pair for new manual writer hooks.
 
 The in-tree manual Append/ProcessPending paths include software fb
-trapezoids/triangles, EXA Render primitives and CompositeRects, glamor
-CompositeRects, DRI2 PRIME copy damage, modesetting dirty-pixmap copies, and
-the modesetting DRI2 front-buffer damage notification. The modesetting
-dirty-pixmap path appends before the copy and processes after
-`PixmapSyncDirtyHelper()`; its GL path performs the required glamor finish
-before notifying the secondary screen. The software fb path is synchronous.
-The Damage layer also wraps ordinary GC operations and Render Composite/Glyphs;
-the explicit fb/EXA paths are important for Render primitives that are not
-covered by those wrappers. These examples establish useful contracts, not
+trapezoids/triangles, EXA CompositeRects, glamor CompositeRects, DRI2 PRIME
+copy damage, modesetting dirty-pixmap copies, and the modesetting DRI2
+front-buffer damage notification. EXA trapezoids/triangles route their final
+write through CompositePicture; the fb software trap path reports its direct
+pixman write explicitly. The modesetting dirty-pixmap path appends before the
+copy and processes after `PixmapSyncDirtyHelper()`; its GL path performs the
+required glamor finish before notifying the secondary screen. The software fb
+path is synchronous. The Damage layer also wraps ordinary GC operations and
+Render Composite/Glyphs. These examples establish useful contracts, not
 exhaustive coverage of every DDX or vendor acceleration path.
 
 Routine whole-context `glFinish()`
