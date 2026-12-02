@@ -1830,6 +1830,91 @@ cases, buffer reuse/reallocation, alias replacement, and all writers to the
 shared storage before treating this as sufficient. If that cannot be proven,
 the implementation must keep the DRI2 PRIME Surface path unsupported.
 
+#### 3.2.9.1. DRI2 PRIME writer-path audit (Xserver master 366434b94001037a44f598a2fe084e2be297d524)
+
+The in-tree writer-path audit narrows the candidate's scope:
+
+- The only in-tree caller of `DRI2UpdatePrime()` is the generic DRI2
+  `dri2_copy_region()` path. The only in-tree caller of
+  `PixmapShareToSecondary()` for this relationship is
+  `DRI2UpdatePrime()`; the other caller is RandR's independent
+  `rrCreateSharedPixmap()` scanout-sharing path.
+- In modesetting `ms_dri2_copy_region2()`, only a destination attachment
+  of `DRI2BufferFrontLeft` is redirected through `DRI2UpdatePrime()`
+  when the drawable belongs to another Screen. A destination
+  `DRI2BufferFakeFrontLeft` remains the secondary-local DRI2 buffer.
+  Copies from FakeFrontLeft *to* FrontLeft still enter the shared-alias
+  path because the destination is FrontLeft.
+- The generic in-tree FrontLeft copy producers all converge on
+  `DRI2CopyRegion()`: the client CopyRegion request, initial FakeFrontLeft
+  population after buffer allocation, the FakeFrontLeft-to-FrontLeft copy
+  on swap completion, and the PRIME BackLeft-to-FrontLeft blit path.
+  The PRIME swap path is a blit because `pPriv->prime_id` disables the
+  scheduled-swap path. Thus, for the audited modesetting DRI2 PRIME case,
+  the DDX `CopyRegion2` callback is a viable choke point for server-mediated
+  writes to the shared FrontLeft alias.
+- The separate RandR shared-scanout path is not the same backing object:
+  it creates its own primary/secondary Pixmap pair and updates it through
+  `PixmapStartDirtyTracking()` / `PixmapSyncDirtyHelper()`. It must not be
+  conflated with the DRI2 redirect Pixmap or treated as a writer to that
+  DRI2 storage record.
+
+This is a bounded in-tree result, not a proof for vendor/private DDX code or
+out-of-tree writers. Before enabling the Surface path, the implementation
+must still reject or explicitly support any writer that can access the same
+physical backing outside this modesetting DRI2 callback.
+
+#### 3.2.9.2. Storage replacement and teardown constraints
+
+`DRI2UpdatePrime()` caches the secondary alias by comparing its
+`primary_pixmap` pointer with the current primary Pixmap. When the pointer
+changes, it explicitly calls `PixmapUnshareSecondaryPixmap()`, drops both
+Pixmap references, and creates a new alias. A storage record therefore has
+to follow the lifetime of the backing and both aliases; it must not be
+re-keyed to a new Pixmap merely because the Window still has the same XID.
+
+The redirected primary Pixmap is per DRI2 drawable. When its dimensions or
+depth no longer match, the current code allocates a replacement and updates
+`pPriv->redirectpixmap` after `ReplaceScanoutPixmap()` succeeds. The
+audited path does not visibly detach/destroy the previous redirect Pixmap
+before overwriting that pointer. This needs a separate lifecycle review and
+must not be hidden by the fence implementation. Drawable teardown also
+destroys the cached primary and secondary Pixmaps directly; the precise
+DDX cleanup semantics for that path, including any in-flight GPU work, must
+be verified before releasing storage-scoped fence state.
+
+A stable Pixmap pointer is a useful identity only while the driver guarantees
+that its physical backing cannot be silently replaced in place. The
+modesetting DRI2 path should either enforce that invariant for the lifetime
+of the redirected Pixmap or expose a backing-generation/storage identity
+that changes whenever the BO changes. Pending writer and snapshot fences
+must retain the old storage record until both queue dependencies have
+completed, even if the Window's XID or current Pixmap association is
+invalidated.
+
+#### 3.2.9.3. FlushCallback registration lifecycle
+
+The OS `FlushCallback` is a global callback list. `FlushClient()` invokes
+it only when a client has buffered output, immediately before writing that
+output. The Record extension already registers and unregisters a callback
+on this list with `AddCallback()` / `DeleteCallback()`. A modesetting
+implementation can therefore register one callback per participating Screen,
+but it must:
+
+- keep callback data valid for the entire registration lifetime;
+- unregister it in the Screen close path before freeing per-screen state;
+- tolerate invocation for an unrelated client's output and do nothing when
+  that Screen has no pending DRI2 PRIME writes;
+- avoid assuming callback ordering relative to other registered callbacks;
+- ensure the callback only submits/exports pending work and cannot recursively
+  trigger unsafe output flushing.
+
+The exact modesetting ScreenInit/CloseScreen registration and unwind sequence
+has not yet been audited. The pre-reply hook remains a viable candidate, not
+an implementation-ready guarantee.
+
+
+
 If the primary EGL driver cannot import/wait on the secondary fence, a
 CPU-side wait on the `sync_file` (or a synchronous `glamor_finish()`
 fallback on the producer) can preserve correctness but may stall the
