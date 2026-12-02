@@ -935,6 +935,24 @@ continue sampling a source whose redirection ownership has ended. The cleanup
 path must be idempotent because Context destruction and Composite resource
 cleanup can occur in either order during client teardown.
 
+**Viewability and geometry transitions (provisional).** Composite only
+provides a usable named Window Pixmap while the Window is viewable; its
+unrealize path can restore the parent Pixmap and discard the redirected
+backing Pixmap even while the manual-redirection registration still exists.
+Therefore loss of viewability should suspend publication, not by itself
+transfer or revoke the compositor's manual-redirection authority. While
+suspended, revoke unacquired generations and stop source sampling; already
+acquired output-buffer leases remain valid. When the Window becomes viewable
+again and Composite has established its redirected backing Pixmap, publish a
+fresh full-content generation before resuming normal updates.
+
+A resize or other geometry change must produce a new immutable generation
+with the new dimensions. The server must never resize or write into a buffer
+that has already been published or leased. Old acquired generations remain
+valid at their original dimensions until released; old unacquired generations
+may be superseded. The exact event ordering and whether every geometry change
+requires a full transform remain TBD.
+
 This likely requires a narrow internal Composite lifecycle/owner-query
 interface: one operation to verify the manual redirect owner for a Window,
 and a notification when that per-Window manual registration is removed.
