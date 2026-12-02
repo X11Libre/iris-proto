@@ -471,8 +471,22 @@ pipeline and cannot be used as a fallback for such a Pixmap.
 The accelerated path has separate format constraints. glamor selects a
 `formats[33]` entry by Pixmap depth and currently configures conventional
 integer formats through 30/32-bit depths; its transfer path uses the
-corresponding Pixman format. Its DMA-BUF import maps DRM format from depth
-rather than the supplied bpp.
+corresponding Pixman format. The current `glamor_format_for_pixmap()`
+selects `formats[pixmap->drawable.depth]`, without considering the
+per-Pixmap `bitsPerPixel` or an IRIS Pixel Format. Thus a depth-32 / bpp-64
+Pixmap would currently be assigned the ordinary depth-32 glamor format for
+sampling, rendering, and transfers. Its DMA-BUF import also maps DRM format
+from depth rather than the supplied bpp.
+
+The window integration has another explicit gap:
+`glamor_fixup_window_pixmap()` detects when a window's backing Pixmap has a
+different bpp from the Window drawable. If the Pixmap has an FBO, the current
+code logs that the conversion is unimplemented; without an FBO it reaches a
+fatal fallback path. This is not a usable path for making a special FP16
+Pixmap the backing storage of an ordinary window. A server-side color
+transform/compositor path therefore needs explicit FP16 source-format
+handling and a defined conversion into the compositor's destination format;
+direct scanout support alone does not solve redirected-window composition.
 
 DRI3's import requests carry bits per pixel, and the DRI3 screen callback
 receives both depth and bpp. This is an extension point, not general server
