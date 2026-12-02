@@ -478,15 +478,17 @@ Pixmap would currently be assigned the ordinary depth-32 glamor format for
 sampling, rendering, and transfers. Its DMA-BUF import also maps DRM format
 from depth rather than the supplied bpp.
 
-The window integration has another explicit gap:
-`glamor_fixup_window_pixmap()` detects when a window's backing Pixmap has a
-different bpp from the Window drawable. If the Pixmap has an FBO, the current
-code logs that the conversion is unimplemented; without an FBO it reaches a
-fatal fallback path. This is not a usable path for making a special FP16
-Pixmap the backing storage of an ordinary window. A server-side color
-transform/compositor path therefore needs explicit FP16 source-format
-handling and a defined conversion into the compositor's destination format;
-direct scanout support alone does not solve redirected-window composition.
+The window-attribute path has another explicit gap:
+`glamor_fixup_window_pixmap()` detects when a window's background or border
+Pixmap has a different bpp from the Window drawable. If the Pixmap has an
+FBO, the current code logs that the conversion is unimplemented; without an
+FBO it reaches a fatal fallback path. This is specifically a background /
+border-pixmap limitation, not proof about the separate window backing-pixmap
+path. That backing-pixmap and redirected-window path still needs its own
+audit. In either case, a server-side color-transform/compositor path needs
+explicit FP16 source-format handling and a defined conversion into the
+compositor's destination format; direct scanout support alone does not solve
+composited presentation.
 
 DRI3's import requests carry bits per pixel, and the DRI3 screen callback
 receives both depth and bpp. This is an extension point, not general server
