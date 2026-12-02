@@ -514,10 +514,24 @@ also limited to the X11 pixel depth and cannot independently address all 64
 storage bits. A special FP16 Pixmap therefore cannot silently behave like an
 ordinary depth-32 drawable for all core image and GC operations. The initial
 implementation must either reject operations whose semantics cannot be
-preserved, or define explicit conversion/operation semantics for them. How
-the server enforces that restriction across core drawing requests is an
-implementation question that must be resolved before claiming this path is
-complete.
+preserved, or define explicit conversion/operation semantics for them.
+
+There is no existing generic per-Pixmap capability check in
+`dixLookupDrawable()`: it validates the resource class, drawable type, and
+requested access, but does not inspect a Pixmap's storage format. The common
+`VALIDATE_DRAWABLE_AND_GC` macro uses that lookup for many core GC requests,
+while image requests and extension requests have additional lookup and
+validation paths. A private marker on the Pixmap alone therefore does not
+make unsupported requests fail safely. The implementation needs a deliberate
+DIX-level guard or another enforceable drawable policy, with coverage audited
+across core drawing, image, SHM, Render, Composite, and extension entry points.
+Present currently looks up a normal Pixmap resource and checks only Window /
+Pixmap depth equality; any IRIS-specific acceptance and format validation
+must be added without weakening ordinary Present validation.
+
+How the server enforces that restriction across core and extension requests
+is an implementation question that must be resolved before claiming this
+path is complete.
 
 Present itself checks Pixmap and Window depth equality, not whether the DDX
 can interpret or scan out the Pixmap's storage. The modesetting driver's
