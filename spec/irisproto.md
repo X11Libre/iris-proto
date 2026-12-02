@@ -625,6 +625,54 @@ composed or presented to its parent/output. Merely teaching
 `compNewPixmap()` to allocate FP16 storage would cover redirected windows
 only; it would not cover the normal unredirected Window path.
 
+The core drawing and image protocols impose further constraints on this
+Window model:
+
+- A core GC carries integer pixel values and a 32-bit `planemask`:
+  `GCRec` stores `fgPixel`, `bgPixel`, and `planemask` as
+  `unsigned int`. The `VALIDATE_DRAWABLE_AND_GC` path checks only drawable
+  lookup, GC/drawable depth, and screen before dispatching the operation
+  through `GCOps`. It does not check the Pixmap's storage format or any IRIS
+  association. A DDX-specific operation could add conversion, but there is no
+  generic rule that maps core integer GC values or raster operations to
+  IEEE-754 component storage.
+- `CopyArea` checks that source and destination are on the same screen and
+  have equal depth. It does not compare bits-per-pixel, Pixel Format, or Image
+  Description. The operation is a pixel-value copy, not a color conversion.
+  An IRIS-aware path must either preserve the source pixel representation
+  (which requires compatible source and destination formats/semantics),
+  perform a defined conversion, or reject incompatible copies. The existing
+  depth check alone is insufficient for FP16-backed drawables.
+- `CopyPlane` selects a bit plane within the X11 drawable depth. It has no
+  defined interpretation as selecting a channel or bit in a floating-point
+  component layout.
+- Core `PutImage` and `GetImage` use the core ZPixmap/XYPixmap wire model.
+  ZPixmap scanline size is calculated with `PixmapBytePad(width, depth)`,
+  and XYPixmap exposes logical depth bit planes. Neither request describes
+  arbitrary binary16 component fields or a 48/64-bpp FP16 storage layout.
+  MIT-SHM image requests have corresponding image-operation paths and need
+  the same explicit policy; they must not bypass any IRIS restrictions.
+- Render's `CreatePicture` accepts a server-defined `PictFormat` whose
+  depth must equal the drawable depth. The current `PictFormatRec` direct
+  description consists of component masks and offsets, without a component
+  numeric-type field. The default format builder derives packed integer
+  formats from Visual masks and currently adds the conventional 16- and
+  32-bpp formats. Thus the standard Render format description cannot tell a
+  client that a 16-bit component is IEEE-754 binary16 rather than a
+  normalized integer. Adding an internal Pixman format alone would not make
+  that distinction part of the Render protocol's advertised format model.
+
+The initial Window contract must therefore explicitly choose one of two
+approaches: define and implement conversions for each supported legacy
+operation, or restrict operations on IRIS FP16-backed Windows to a documented
+safe subset and reject the rest. In particular, do not silently accept
+ordinary core image uploads/downloads, arbitrary GC raster operations,
+`CopyPlane`, or Render operations merely because the Window and request
+depths match. This policy must cover core DIX and extension entry points,
+including MIT-SHM, and must be enforced before reaching a generic DDX/fb/glamor
+operation. The exact allowed subset remains open; this is an implementation
+and compatibility decision, not an assumption of the current X11 semantics.
+
 A new core Visual can still be useful as a Window-level discriminator for an
 IRIS-defined rendering profile, provided IRIS defines how that Visual is
 associated with the required Pixel Format and Image Description. It must not
