@@ -195,11 +195,26 @@ define the mathematical domain in which premultiplication occurs; it must
 not leave implementations to guess whether encoded or linear-light RGB
 samples are premultiplied.
 
-The precise initial storage association target remains open. A pixmap is the
-leading candidate. The association must identify which Image Description
-applies to the image content without changing the pixmap's existing X11
-storage format or turning the description into a property of the final
-composed frame.
+The initial storage association target is a Pixmap resource. A Pixmap has at
+most one active Image Description association at a time. The association
+identifies the color encoding of the pixel content without changing the
+Pixmap's existing X11 storage format or turning the description into a
+property of the final composed frame.
+
+The association is explicit and replaceable. A Pixmap without an association
+is untagged under IRIS; the server must not silently assign sRGB, the current
+output encoding, or another implementation default. Setting a new association
+replaces the previous one as one atomic server-side state change. A separate
+detach operation removes the association and returns the Pixmap to the
+untagged state. The protocol must define how clients can query the current
+association.
+
+The association is a property of the Pixmap resource, not of an individual
+window that happens to display it. If the same Pixmap is used in more than one
+place, the same Image Description applies to each use. Clients needing
+different color interpretations for the same underlying pixel storage must
+use distinct Pixmap resources or a future explicitly defined image-view
+object.
 
 #### 3.2.3. Resource Semantics
 
@@ -211,10 +226,11 @@ changes a description while the server or compositor is using it for queued
 work.
 
 The association between an Image Description and image storage is a separate
-relationship from the description resource itself. Absence of an Image
-Description means that no IRIS source-color semantics have been supplied; it
-must not be interpreted as implicit HDR metadata or as a claim that the
-content uses a particular named RGB space.
+relationship from the description resource itself. In the initial model it is
+a single replaceable association on a Pixmap. Absence of an Image Description
+means that no IRIS source-color semantics have been supplied; it must not be
+interpreted as implicit HDR metadata or as a claim that the content uses a
+particular named RGB space.
 
 An Image Description is not a substitute for Frame Metadata. In particular,
 mastering-display or content-light metadata for a final composed frame must
@@ -366,8 +382,10 @@ resource. Only state that benefits from reuse and independent lifetime needs
 an IRIS resource identifier. Output identity already exists in RandR, while
 frame metadata is inherently tied to a single presentation operation.
 
-The exact X11 resource ownership/sharing rules and the image-storage
-association mechanism remain open.
+The initial image-storage association is attached to a Pixmap and does not
+introduce a second IRIS resource for the association itself. The association
+holds an internal reference to its Image Description. The exact cross-client
+resource-sharing rules and access checks remain to be specified.
 
 ## 4. Requests
 
@@ -387,11 +405,15 @@ returns the same semantic description that was created; it does not return
 server-selected defaults or mutable output state. A modification request is
 not proposed; clients create a replacement description when semantics change.
 
-The request that associates a description with image storage is a separate
-part of the model and remains TBD. Pixmap association is the leading initial
-candidate. Any alpha-association information must remain distinct from the
-reusable color encoding unless a later design demonstrates that it is
-intrinsically invariant for every image using that description.
+The proposed request set also includes operations to set, query, and detach
+the Image Description association on a Pixmap. Setting an association names
+both a Pixmap and an existing Image Description; it atomically replaces any
+previous association. Querying reports the currently associated Image
+Description, or reports that the Pixmap is untagged. Detaching removes the
+association. These operations are independent of Present and do not alter the
+Pixmap's storage format. Any alpha-association information remains distinct
+from the reusable color encoding and is not included in these operations in
+the initial model.
 
 ### 4.3. Output Requests
 
@@ -468,11 +490,19 @@ define whether cross-client references are permitted; the initial profile may
 restrict use to the creating client. Storage layout and per-image alpha
 association are not silently inherited from the Image Description.
 
-If an Image Description is referenced by image storage, the implementation
-must define whether the reference is held by that storage resource and how it
-is released when either side is destroyed. Destruction of the description
-must not leave a dangling reference or change the meaning of already queued
-work.
+A Pixmap association holds an internal reference to its Image Description.
+Replacing or detaching the association releases the Pixmap's reference to the
+previous description; destroying the Pixmap releases its association. If the
+client-visible Image Description resource is destroyed, the resource ID
+becomes unavailable for new requests, but an existing Pixmap association
+continues to retain the immutable description until that association is
+replaced, detached, or the Pixmap is destroyed. This prevents a dangling
+reference while preserving normal client-visible resource destruction.
+
+A client may set, query, or detach an association only when it has the
+required access to the Pixmap and Image Description under the eventual X11
+resource access rules. Cross-client sharing and the exact access checks remain
+to be specified.
 
 ### 7.2. Output Queries
 
@@ -498,13 +528,21 @@ serial wraparound or reuse.
 
 ### 7.4. Queued Work
 
-If a Present operation has consumed an Image Description reference or Frame
-Metadata, the implementation must retain whatever internal references are
-needed until that operation completes or is cancelled. Destroying the
-client-visible resource must not cause use-after-free or retroactively alter
-the semantics of queued work.
+When the server accepts an operation that reads a Pixmap, it snapshots the
+Pixmap's current Image Description association for that operation. The
+operation retains an internal reference to that immutable description until
+the operation completes or is cancelled. A later replacement or detach
+affects only operations accepted after that state change; it must not
+retroactively change the interpretation of work already accepted by the
+server. This rule applies to presentation operations as well as other
+server-side operations that consume Pixmap content.
 
-Exact resource-sharing, reference, and failure-cleanup rules remain TBD.
+Frame Metadata has its own one-shot lifetime and is retained independently
+until its matching Present operation completes or is cancelled. Destroying a
+client-visible resource, replacing a Pixmap association, or detaching it must
+not cause use-after-free or retroactively alter the semantics of queued work.
+
+Exact resource-sharing, access-check, and failure-cleanup rules remain TBD.
 
 ## 8. Present Integration
 
