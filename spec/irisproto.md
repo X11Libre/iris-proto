@@ -1449,6 +1449,112 @@ This section does not change the existing Present or Composite wire protocols
 and does not make Surface handoff a prerequisite for using Image
 Descriptions or querying output capabilities.
 
+### 3.2.7. Candidate direct-exposure state and admission hooks
+
+The direct-writer exclusion policy should be represented by a refcounted
+server-internal record associated with the actual backing Pixmap/storage
+instance, not with a client-visible XID or one resource alias. Multiple
+Composite aliases of the same Pixmap must resolve to the same record. The
+record remains alive while the Pixmap is retained by a Window, an accepted
+snapshot operation, or another server-side reference. A backend that can
+replace or alias the physical allocation independently of the PixmapPtr must
+also preserve or report the corresponding storage identity; if it cannot,
+that allocation path is not eligible for IRIS Surface publication.
+
+The candidate state machine is:
+
+| State | Meaning and permitted transitions |
+| --- | --- |
+| `AVAILABLE` | No active IRIS source and no known writable direct exposure. A successful direct-writer handoff changes it to `EXPOSED`; successful Surface admission changes it to `PROTECTED`. |
+| `EXPOSED` | A writable direct handle or buffer reference has escaped to a client. This is sticky for the lifetime of that backing-storage instance. Surface admission is rejected, even if the alias, GLX drawable, or client XID has since been destroyed. |
+| `PROTECTED` | The storage is an active IRIS source. Server-mediated writes are allowed only on a backend with proven dirty reporting and two-sided source-read ordering. Direct writable exports/draw targets are denied. |
+| `DRAINING` | The source is no longer current or its subscription is being revoked, but one or more accepted snapshot reads may still access it. Direct writable exposure remains denied until those reads are quiescent; then the record returns to `AVAILABLE`. |
+
+`SUSPENDED` is a Window-subscription condition, not a storage state: the
+subscription remains authorized but cannot publish because the Window is
+unviewable, the replacement source is not safe, or the backend cannot
+currently establish the required source contract. A suspended subscription
+does not weaken protection on any storage still retained by an accepted
+IRIS read.
+
+Admission and exposure must be serialized in the same server-side critical
+section or request-processing order. If a direct export wins first, the
+record becomes `EXPOSED` and subsequent subscription fails. If Surface
+admission wins first, the record becomes `PROTECTED` and the export is
+rejected before the driver creates or returns a client-visible handle. There
+must be no interval in which the source is accepted by IRIS but an earlier
+export is not yet reflected in its state. Failed or denied export attempts
+do not set `EXPOSED`; any partially successful multi-handle transfer does.
+
+On backing-Pixmap replacement, the new storage record must pass the same
+admission check and become `PROTECTED` before IRIS samples or publishes it.
+If it is already `EXPOSED`, the Window subscription is suspended and no
+generation is published from that source. The old source moves to
+`DRAINING` and remains protected until every accepted snapshot read has
+completed. Unsubscribe, loss of manual Composite redirection, or Context
+destruction follows the same drain rule: stop new reads/publications first,
+then release source protection only after source-read quiescence. This is
+separate from compositor output-buffer leases, which retain transformed
+generations after publication.
+
+The initial narrow admission hooks should be placed at the actual producer
+boundaries rather than in a blanket XACE `DixWriteAccess` policy:
+
+- **DRI3 single-plane export:** `BufferFromPixmap` looks up the Pixmap with
+  `DixWriteAccess`, calls the DDX export hook, then sends an FD. Check
+  `PROTECTED` before calling the DDX hook. Mark `EXPOSED` as soon as the FD
+  has been successfully handed to the client; do not wait for the X reply,
+  because the FD transfer precedes it.
+- **DRI3 multi-plane export:** `BuffersFromPixmap` is a second, independent
+  export path. It also looks up with `DixWriteAccess` and sends one or more
+  FDs before its reply. Apply the same pre-export check and mark `EXPOSED`
+  after the first successful FD transfer. If a later FD or reply fails, an
+  earlier FD may already have escaped, so the state must remain sticky.
+- **DRI2 protocol GetBuffers:** both `GetBuffers` and `GetBuffersWithFormat`
+  use the shared reply helper. A Pixmap drawable can receive a real
+  `DRI2BufferFrontLeft`; a Window drawable deliberately has that attachment
+  filtered out. If the reply for a Pixmap contains FrontLeft, reject it while
+  `PROTECTED`, otherwise mark the backing storage `EXPOSED` before attempting
+  to send the reply. Marking before the send is deliberately conservative
+  because a partially written reply may already have exposed the handle.
+  Do not block `DRI2CopyRegion` merely because it has `DixWriteAccess`: it is
+  a server-mediated copy and belongs to the Damage/queue-ordering audit.
+- **GLX DRI2 MakeCurrent:** the GLX DRI2 loader calls the internal
+  `DRI2GetBuffers()` path directly, bypassing the DRI2 protocol reply helper.
+  GLX MakeCurrent resolves draw and read drawables separately. Check and
+  mark only a direct-rendering Pixmap used in the draw role, before entering
+  the driver MakeCurrent path that can hand FrontLeft to the renderer. A
+  Pixmap used only in the read role, including read-only texture-from-pixmap
+  use, must remain allowed. Mark before the driver call because it may hand
+  out the buffer even if MakeCurrent later fails; this possible false
+  positive is safer than missing an escaped handle.
+
+The common internal `DRI2GetBuffers()` helper is not by itself the right
+place to mark every returned FrontLeft as writable exposure: GLX also uses
+that helper for read-role operations, and those must not be conflated with a
+draw target. The DRI2 protocol reply and GLX MakeCurrent draw-role boundary
+provide the needed distinction. The DRI2 `GetBuffersWithFormat` protocol
+request must be covered alongside `GetBuffers`.
+
+Do not install a generic XACE callback that denies every Pixmap
+`DixWriteAccess`. Core GC and Render writes, and server-mediated DRI2
+copies, also use write access and can remain valid when their Damage and
+queue contracts are proven. XACE callback ordering also makes a callback
+observation unsuitable as an exact record of a granted access. The
+producer-specific hooks above should make the admission decision before
+client-visible writable handles are handed out.
+
+The state record is storage-scoped and refcounted, while `EXPOSED` is sticky
+only for that storage instance. Destroying a resource alias or GLX drawable
+does not clear it. A backend that can re-wrap or import the same physical
+allocation through a new Pixmap must either propagate the exposure state
+across that alias or refuse to use such imported/shared storage as an IRIS
+source; generic DIX cannot infer physical allocation identity from an XID.
+Exact private-key placement, helper signatures, locking, error mapping,
+backend storage-identity support, and the complete audit of other direct
+exporters remain TBD. This is a candidate design, not an approved
+implementation contract.
+
 ### 3.3. Output Color Capabilities
 
 Output Color Capabilities describe what a display output can support and
