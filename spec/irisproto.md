@@ -233,6 +233,29 @@ identifies the color encoding of the pixel content without changing the
 Pixmap's existing X11 storage format or turning the description into a
 property of the final composed frame.
 
+A core X11 Pixmap does not have a Visual. Its protocol identity and storage
+description provide a drawable depth, while Visuals are separate screen-level
+objects associated with depths; a Window, unlike a Pixmap, has a Visual.
+Consequently, a Pixmap's depth alone does not necessarily identify how its
+pixel values are divided into RGB components. In particular, IRIS must not
+silently infer a Visual from the root window, the default Visual, or the
+window to which a Pixmap may later be presented. Nor may it assume that all
+Visuals of a given depth have identical component masks.
+
+The Pixmap-to-Image-Description association therefore needs an explicit,
+well-defined **pixel interpretation** in addition to the color encoding.
+Pixel interpretation identifies how stored pixel values yield the color
+components to which the Image Description applies; it is not itself
+colorimetry or a transfer function, and must reuse an existing X11 format
+identity where that identity fully describes the required component
+extraction. Candidate references include a core Visual for Visual-based RGB
+formats and an X Render PictFormat where a Render Picture's format semantics
+are applicable. A separate typed image-view object is another possible
+model if a bare Pixmap association cannot express the required relationship.
+The exact mechanism, supported format classes, depth compatibility, and
+interaction with Present remain TBD. No request encoding may be finalized
+until this ambiguity is resolved.
+
 The association is explicit and replaceable. A Pixmap without an association
 is untagged under IRIS; the server must not silently assign sRGB, the current
 output encoding, or another implementation default. Setting a new association
@@ -273,8 +296,10 @@ belongs to the separate, one-shot Frame Metadata association.
 Topics still to resolve include the exact description variants,
 predefined-space and transfer-function registries, transfer-function
 parameterization, numeric precision, code-range semantics, alpha association,
-cross-client resource sharing, and the exact request encodings and error
-definitions for Pixmap association operations.
+the pixel-interpretation binding required to map Pixmap storage to RGB
+components, supported Visual/Render format classes, cross-client resource
+sharing, and the exact request encodings and error definitions for Pixmap
+association operations.
 
 
 #### 3.2.4. Description Variants
@@ -451,14 +476,20 @@ server-selected defaults or mutable output state. A modification request is
 not proposed; clients create a replacement description when semantics change.
 
 The proposed request set also includes operations to set, query, and detach
-the Image Description association on a Pixmap. Setting an association names
-both a Pixmap and an existing Image Description; it atomically replaces any
-previous association. If validation fails, the existing association remains
-unchanged. Querying reports the associated Image Description XID, or an
-explicit untagged result. Detaching removes the association and is harmless
-when the Pixmap is already untagged. In the initial profile, the requesting
-client must own both resources. These operations are independent of Present
-and do not alter the Pixmap's storage format. Destroying an Image Description
+the Image Description association on a Pixmap. The final association model
+must identify both the Image Description and the pixel interpretation that
+maps the Pixmap's stored values to the described color components; a Pixmap
+and Image Description XID alone are not sufficient. The pixel-interpretation
+reference must be explicit and validated against the Pixmap's screen and
+depth. The exact reference type and whether it is carried directly by the
+association request or through a separate image-view resource remain TBD;
+see Section 3.2.2. Setting an association atomically replaces any previous
+association. If validation fails, the existing association remains
+unchanged. Querying reports the complete association, or an explicit
+untagged result. Detaching removes the association and is harmless when the
+Pixmap is already untagged. In the initial profile, the requesting client
+must own the Pixmap and Image Description resources. These operations are
+independent of Present and do not alter the Pixmap's storage format. Destroying an Image Description
 also removes all Pixmap associations to it, so subsequent queries report
 those Pixmaps as untagged. Association requests and resource destruction are
 ordered with other requests on the same X11 connection; a later request that
