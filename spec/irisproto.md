@@ -1166,6 +1166,35 @@ Single and PanoramiX Composite naming paths), XACE callback ordering, DDX
 behavior, and the compatibility impact on existing Composite consumers. It
 is not yet an approved implementation decision.
 
+**Provisional source-revision boundary: private snapshot copy.** A Damage
+notification is a dirty signal, not a completion fence and not itself the
+source-revision boundary. Once a dirty update is scheduled, IRIS should copy
+the current backing Pixmap into a fresh private snapshot Pixmap before
+starting the color transform. The snapshot-copy operation's position in the
+source-writer command order defines the revision boundary; the transform
+must consume the private snapshot, never the live mutable Window backing
+Pixmap.
+
+When all source writes and the snapshot copy use the same ordered queue, the
+queue provides both sides of the boundary: writes submitted before the copy
+are observed by it, and later writes are ordered after the copy has read the
+source. A synchronous software copy similarly completes before the server
+processes later requests. If a DDX writes through another asynchronous engine
+or queue, the backend must establish the equivalent two-sided serialization:
+prior writes complete before the snapshot read, and later writes cannot
+overlap that read. A one-way acquire fence is insufficient. If the backend
+cannot establish this, that source path is unsupported.
+
+Damage callbacks should only accumulate dirty state and schedule/coalesce
+snapshot work. If more damage arrives after a snapshot copy has been queued,
+it belongs to a later revision and must schedule another snapshot; it must
+never modify the already queued snapshot or a transform consuming it. Every
+source-write path must report through Damage or a narrow internal dirty hook.
+For `DamageReportNonEmpty`, the callback must clear/re-arm the accumulated
+region with `DamageEmpty()` before returning, or later updates may not
+schedule work. This boundary proposal still depends on completing the DDX
+queue-ordering and dirty-reporting audit.
+
 Routine whole-context `glFinish()`
 must not be the default; whether a deliberately synchronous fallback is
 offered as a constrained compatibility mode remains TBD. The exact internal
