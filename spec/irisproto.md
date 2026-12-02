@@ -1830,6 +1830,30 @@ cases, buffer reuse/reallocation, alias replacement, and all writers to the
 shared storage before treating this as sufficient. If that cannot be proven,
 the implementation must keep the DRI2 PRIME Surface path unsupported.
 
+
+If the primary EGL driver cannot import/wait on the secondary fence, a
+CPU-side wait on the `sync_file` (or a synchronous `glamor_finish()`
+fallback on the producer) can preserve correctness but may stall the
+server. If neither a GPU-side dependency nor a reliable synchronous
+fallback is available, the affected Window's Surface path remains
+unsupported. No path may infer completion from Damage or from an
+unverified BlockHandler ordering.
+
+The storage-identity requirement in §3.2.7 also applies to shared Pixmap
+backings. In particular, Xserver has `PixmapShareToSecondary()` and
+`SetSharedPixmapBacking()` paths in which distinct Pixmap objects can refer
+to shared physical storage; `PixmapRec::primary_pixmap` records one such
+relationship. A private record keyed only by PixmapPtr is insufficient
+unless the DDX/provider propagates a common storage identity or shares the
+exposure record across those aliases. If the backend cannot do so, shared
+or secondary-GPU aliases must be excluded from Surface source eligibility.
+
+The private-key registration point, per-screen destroy-hook registration
+and unregistration order, shared-backing propagation, and interaction with
+DDX-specific Pixmap destruction remain implementation-audit items. This is
+a candidate internal attachment strategy, not an ABI or implementation
+decision.
+
 #### 3.2.9.1. DRI2 PRIME writer-path audit (Xserver master 366434b94001037a44f598a2fe084e2be297d524)
 
 The in-tree writer-path audit narrows the candidate's scope:
@@ -1914,30 +1938,6 @@ The exact modesetting ScreenInit/CloseScreen registration and unwind sequence
 has not yet been audited. The pre-reply hook remains a viable candidate, not
 an implementation-ready guarantee.
 
-
-
-If the primary EGL driver cannot import/wait on the secondary fence, a
-CPU-side wait on the `sync_file` (or a synchronous `glamor_finish()`
-fallback on the producer) can preserve correctness but may stall the
-server. If neither a GPU-side dependency nor a reliable synchronous
-fallback is available, the affected Window's Surface path remains
-unsupported. No path may infer completion from Damage or from an
-unverified BlockHandler ordering.
-
-The storage-identity requirement in §3.2.7 also applies to shared Pixmap
-backings. In particular, Xserver has `PixmapShareToSecondary()` and
-`SetSharedPixmapBacking()` paths in which distinct Pixmap objects can refer
-to shared physical storage; `PixmapRec::primary_pixmap` records one such
-relationship. A private record keyed only by PixmapPtr is insufficient
-unless the DDX/provider propagates a common storage identity or shares the
-exposure record across those aliases. If the backend cannot do so, shared
-or secondary-GPU aliases must be excluded from Surface source eligibility.
-
-The private-key registration point, per-screen destroy-hook registration
-and unregistration order, shared-backing propagation, and interaction with
-DDX-specific Pixmap destruction remain implementation-audit items. This is
-a candidate internal attachment strategy, not an ABI or implementation
-decision.
 
 ### 3.3. Output Color Capabilities
 
