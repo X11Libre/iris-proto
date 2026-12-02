@@ -1707,8 +1707,9 @@ The DRI2 PRIME path is a concrete instance, not merely a theoretical alias:
 `PixmapShareToSecondary()`, and caches the secondary Pixmap while its
 `primary_pixmap` still matches. In modesetting, `ms_dri2_copy_region2()`
 uses that secondary drawable for the FrontLeft copy when the DRI2 screen
-differs from the Window's screen. The generic DRI2 copy path calls DamageRegionAppend/ProcessPending on the
-original drawable after the driver copy callback returns. In modesetting,
+differs from the Window's screen. The generic DRI2 copy path calls
+DamageRegionAppend/ProcessPending on the original drawable after the driver
+copy callback returns. In modesetting,
 ms_dri2_copy_region2() explicitly queues batch work for later submission from
 the flush-callback chain before the DRI2 reply or swap event. Therefore the
 Damage notification can precede actual queue submission; it is only a dirty
