@@ -1247,7 +1247,7 @@ failed request. A duplicate-subscription policy, viewability requirements,
 source-update triggers, exact failure/error behavior, and whether an
 unsubscription operation is required in the initial profile remain TBD.
 
-### 4.5. Request Encoding
+### 4.6. Request Encoding
 
 Specify byte order, alignment, padding, variable-length data, and maximum
 request sizes. Follow core X11 protocol encoding conventions.
