@@ -1304,6 +1304,17 @@ must be classified by whether they report actual source writes or only
 conservative/geometry damage. IRIS itself should use the explicit
 Append/ProcessPending pair for new manual writer hooks.
 
+`DamageReportDamage()` is a separate lower-level API: it invokes the
+listener callback directly and does not defer the callback through
+`pendingDamage` when `DamageSetReportAfterOp(TRUE)` is set. Its current
+direct callers include the XDamage client request (which can report an
+arbitrary region without changing pixels) and the Xephyr DDX's full-screen
+notification after a colormap update. The latter is a color-interpretation
+change, not a pixel write; it may matter for indexed visuals but is a
+conservative refresh for ordinary TrueColor content. Any DDX using this API
+for asynchronous writes must establish its own post-submission point before
+calling it.
+
 The in-tree manual Append/ProcessPending paths include software fb
 trapezoids/triangles, EXA CompositeRects, glamor CompositeRects, DRI2 PRIME
 copy damage, modesetting dirty-pixmap copies, and the modesetting DRI2
