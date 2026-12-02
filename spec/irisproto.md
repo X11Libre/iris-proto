@@ -1626,6 +1626,18 @@ The current audited backends illustrate the distinction:
   access. It is not a generic per-Pixmap fence or a release-fence import
   mechanism. The actual driver must additionally cover asynchronous
   UploadToScreen/DownloadFromScreen callbacks and all other writers.
+- **DRI2 PRIME shared backing:** `DRI2UpdatePrime()` can call
+  `PixmapShareToSecondary()` on the drawable's current backing Pixmap,
+  including a redirected Window backing Pixmap. The modesetting
+  `ms_dri2_copy_region2()` path can then perform the server-mediated
+  FrontLeft copy through that secondary-screen alias. DRI2 reports Damage
+  on the original drawable after the copy, but this does not prove that a
+  snapshot on the primary screen's queue is ordered after the secondary
+  GPU write. This is not a client-visible writable export and must not set
+  `EXPOSED`; it is a distinct writer queue and shared-storage alias. The
+  storage record must cover both Pixmap objects, and the affected Window
+  Surface is unsupported until the backend proves two-sided ordering across
+  the primary/secondary queues.
 - **Vendor/private DDX and video engines:** unsupported until both dirty
   reporting and two-sided synchronization are explicitly provided and
   audited. The absence of a generic hook must not be treated as evidence
@@ -1686,6 +1698,17 @@ reference rather than a PixmapPtr, the IRIS storage record must separately
 retain that backend object and its own lifetime until the backend reports
 safe completion. The hook drops only the Pixmap's ownership reference; it
 must not free a record still retained by an accepted operation or backend.
+
+The DRI2 PRIME path is a concrete instance, not merely a theoretical alias:
+`DRI2UpdatePrime()` obtains the drawable's current Pixmap, calls
+`PixmapShareToSecondary()`, and caches the secondary Pixmap while its
+`primary_pixmap` still matches. In modesetting, `ms_dri2_copy_region2()`
+uses that secondary drawable for the FrontLeft copy when the DRI2 screen
+differs from the Window's screen. The generic DRI2 copy path reports Damage
+on the original drawable after the driver copy returns. This confirms dirty
+notification, but not cross-GPU completion or snapshot exclusion. The
+provider must either establish a two-sided dependency for this secondary
+writer queue or mark that Window's Surface path unsupported.
 
 The storage-identity requirement in §3.2.7 also applies to shared Pixmap
 backings. In particular, Xserver has `PixmapShareToSecondary()` and
