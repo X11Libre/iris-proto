@@ -1967,12 +1967,40 @@ explicit `SetSharedPixmapBacking(..., -1)` detach is required. Do not blindly
 add that call: reverse-PRIME and ordinary PRIME modes have different
 `SetSharedPixmapBacking` handling and must both be verified.
 
-There is also a generic helper failure-path item: `PixmapShareToSecondary()`
-increments the primary reference before `SetSharedPixmapBacking()` succeeds.
-If that operation fails, the helper destroys the secondary Pixmap but has no
-visible matching primary unref. Verify the DDX destroy contract and correct
-the ownership unwind so failed alias creation cannot leak the primary
-reference or the exported/imported backing handle.
+**Confirmed generic alias-construction failure paths**
+
+The current `dix/pixmap.c:PixmapShareToSecondary()` implementation has
+three unchecked or unbalanced failure paths:
+
+- It does not check the result of `secondary->CreatePixmap()` before
+  passing the returned pointer to `ModifyPixmapHeader()`.
+- It ignores the boolean result of `secondary->ModifyPixmapHeader()` and
+  proceeds with a potentially incompletely initialized Pixmap.
+- It increments `primary->refcnt` and stores `spix->primary_pixmap`
+  before `SetSharedPixmapBacking()` succeeds. If the latter fails, it
+  calls `dixDestroyPixmap(spix, 0)` but does not release the primary
+  reference.
+
+The last item is now confirmed against the destroy implementation, not just
+inferred from the helper: `dixDestroyPixmap()` dispatches to the secondary
+Screen's `DestroyPixmap`; the GLAMOR implementation calls
+`glamor_pixmap_destroy_fbo()` when appropriate and then
+`fbDestroyPixmap()`. Neither path releases the referenced primary Pixmap.
+The failed shared-backing setup therefore leaks the primary reference.
+
+Alias construction must be transactional. Check Pixmap allocation and header
+initialization, and define an explicit unwind for every failure after the
+backing handle is created. The unwind must detach any partially installed
+secondary backing as required by the active DDX, release the secondary
+Pixmap, release the primary sharing reference exactly once if acquired, and
+close or transfer the exported/imported handle exactly once. Do not assume
+that the generic secondary Pixmap destroy operation releases the primary
+reference.
+
+The modesetting `msSetSharedPixmapBacking()` path has distinct ordinary- and
+reverse-PRIME handle handling. Its FD ownership on each success and failure
+path must be audited separately before changing the generic helper's handle
+cleanup.
 
 **Storage identity and generation**
 
