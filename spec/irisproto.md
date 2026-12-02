@@ -228,10 +228,12 @@ not leave implementations to guess whether encoded or linear-light RGB
 samples are premultiplied.
 
 The initial storage association target is a Pixmap resource. A Pixmap has at
-most one active Image Description association at a time. The association
-identifies the color encoding of the pixel content without changing the
-Pixmap's existing X11 storage format or turning the description into a
-property of the final composed frame.
+most one active IRIS image association at a time. The association is a pair
+of Pixel Format and Image Description resources: the former defines how
+stored pixel values yield components, and the latter defines the color
+encoding of those components. The association does not change the Pixmap's
+existing X11 storage format or turn either resource into a property of the
+final composed frame.
 
 A core X11 Pixmap does not have a Visual. Its protocol identity and storage
 description provide a drawable depth, while Visuals are separate screen-level
@@ -334,12 +336,12 @@ relevant image-storage association. This avoids races in which a client
 changes a description while the server or compositor is using it for queued
 work.
 
-The association between an Image Description and image storage is a separate
-relationship from the description resource itself. In the initial model it is
-a single replaceable association on a Pixmap. Absence of an Image Description
-means that no IRIS source-color semantics have been supplied; it must not be
-interpreted as implicit HDR metadata or as a claim that the content uses a
-particular named RGB space.
+The association between the reusable resources and image storage is a
+separate relationship from either resource. In the initial model it is a
+single replaceable pair on a Pixmap. Absence of this pair means that no IRIS
+source-color semantics have been supplied; it must not be interpreted as
+implicit HDR metadata or as a claim that the content uses a particular named
+RGB space. The association holds an internal reference to both resources.
 
 An Image Description is not a substitute for Frame Metadata. In particular,
 mastering-display or content-light metadata for a final composed frame must
@@ -662,19 +664,19 @@ and removes every Pixmap association to that description. A subsequent query
 of any such Pixmap therefore reports it as untagged. The server must not
 require clients to detach all associations before destroying the description.
 
-Each Pixmap association holds an internal reference to its Image Description.
-Replacing or detaching the association releases the Pixmap's reference to the
-previous description; destroying the Pixmap releases its association.
-Destroying an Image Description detaches all Pixmaps that refer to it and
-releases those association references. The object itself is freed only after
-all internal references have been released. Operations accepted before the
+Each Pixmap association holds internal references to both its Image
+Description and Pixel Format. Replacing or detaching the association releases
+both references; destroying the Pixmap releases both references. Destroying
+an Image Description detaches all Pixmaps that refer to it and releases those
+association references. The object itself is freed only after all internal
+references have been released. Operations accepted before the
 destroy request retain their own references and may complete or be cancelled
 using the immutable description, even though its XID is no longer valid.
 They must not resolve the XID again during execution.
 
 In the initial profile, a client may set, query, or detach an association
-only for Pixmaps and Image Descriptions it owns. Cross-client sharing and
-broader access checks remain future design work.
+only for Pixmaps, Image Descriptions, and Pixel Formats it owns. Cross-client
+sharing and broader access checks remain future design work.
 
 ### 7.2. Pixel Format Resources
 
