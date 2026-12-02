@@ -1788,15 +1788,47 @@ snapshot. Correctness therefore also requires one of the following:
 - prove that the next writer uses different storage until the snapshot is
   complete, and serialize any later copy back into the shared front storage.
 
-A per-screen pending-write batch drained by the pre-reply `FlushCallback`
-can amortize producer flush/fence export. A subsequent DRI2 copy to the same
-storage could then be held until the preceding snapshot's completion fence
-signals. This only covers writes that pass through that DRI2 path; direct
-front-buffer writes or other writer paths must be excluded unless they have
-an equivalent dependency. The ordinary back-buffer-to-front-buffer swap
-pattern may provide a distinct back buffer for the client's next rendering
-work, but this must be established for the actual DRI2 buffer lifecycle,
-not assumed from the request sequence.
+The current modesetting DRI2 buffer lifecycle provides a promising
+implementation shape for this reverse dependency. In
+`ms_dri2_create_buffer2()`, a FrontLeft buffer whose drawable Pixmap belongs
+to another Screen is not reused as that primary Pixmap; a secondary-local
+Pixmap is allocated instead. For the actual server-side FrontLeft copy,
+`ms_dri2_copy_region2()` calls `DRI2UpdatePrime()`, which creates or reuses
+a secondary Pixmap alias of the primary Pixmap with
+`PixmapShareToSecondary()`, and routes the copy destination to that alias.
+The normal PRIME `DRI2SwapBuffers()` path is the blit path from BackLeft to
+FrontLeft (`pPriv->prime_id` disables the scheduled-swap path). Thus the
+client's next-frame BackLeft rendering is normally on a different Pixmap;
+the shared primary front backing is written by the server-mediated copy.
+
+This suggests a non-blocking two-way protocol for the DRI2 PRIME path:
+1. Before a server-side copy writes a shared FrontLeft backing, import and
+   enqueue a GPU wait in the secondary GL context for the last snapshot-read
+   completion fence associated with that storage.
+2. Queue the CopyArea operation and record the affected storage identity.
+3. At the pre-reply `FlushCallback`, flush the secondary context and export
+   one writer fence for the pending batch. Associate it with every affected
+   storage record and queue the primary snapshot after waiting on that fence.
+4. After the primary snapshot has finished reading the shared backing into
+   private snapshot storage, export a completion fence and retain it as the
+   release dependency for the next server-side copy to that backing.
+
+This allows the client to render its next frame into the separate BackLeft
+Pixmap while the primary snapshot reads FrontLeft; the next copy back into
+FrontLeft waits on the previous snapshot's completion. It avoids holding the
+DRI2 reply for the duration of the snapshot, provided that the buffer
+lifecycle and every write path really obey this separation. The DDX must
+insert the reverse wait before queuing the next CopyArea, not in the
+pre-reply callback after that write has already been queued.
+
+This candidate covers only writes routed through the DRI2 PRIME
+`CopyRegion2` path. Any direct writer to the shared primary backing, any
+other DDX write path, or any path that bypasses the secondary GL context
+must be excluded unless it consumes the same release dependency. The
+implementation audit must verify all FrontLeft/FakeFrontLeft attachment
+cases, buffer reuse/reallocation, alias replacement, and all writers to the
+shared storage before treating this as sufficient. If that cannot be proven,
+the implementation must keep the DRI2 PRIME Surface path unsupported.
 
 If the primary EGL driver cannot import/wait on the secondary fence, a
 CPU-side wait on the `sync_file` (or a synchronous `glamor_finish()`
