@@ -1,0 +1,13 @@
+SPDX-License-Identifier: X11 OR AGPL-3.0-or-later
+
+The files in this repository are available, at your option, under either:
+
+  - the X11 License; or
+  - the GNU Affero General Public License, version 3 or (at your option) any
+    later version.
+
+For the full license texts, see:
+  https://www.x.org/terms.htm
+  https://www.gnu.org/licenses/agpl-3.0.html
+
+Individual source files carry the corresponding SPDX license expression.
