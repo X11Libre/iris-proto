@@ -696,6 +696,82 @@ core Pixmap format. This is a current Xserver implementation constraint,
 not a permanent restriction on the IRIS color model; the protocol must not
 assume a particular solution before that path is designed.
 
+#### 3.2.6. Window Eligibility and Compositor-Facing Surfaces (proposal)
+
+An IRIS-capable Visual is a capability marker for Windows that may use
+IRIS-managed image content. It does not define the storage format, component
+mapping, alpha representation, or color encoding of that content. IRIS does
+not add a new core Visual class or change the meaning of an existing Visual.
+Any extended Visual attributes are queried through IRIS and are immutable
+properties of the Visual on that screen.
+
+The Pixmap's Pixel Format and Image Description association remains the
+authoritative description of its samples. It is not inherited from the Window
+and is not replaced by the Window's Visual. A Window using an IRIS-capable
+Visual may present an IRIS-associated Pixmap when the Visual and screen
+capabilities permit that Pixel Format. An untagged Pixmap remains untagged;
+the Visual alone must not cause the server to infer a color encoding or HDR
+semantics for it. Ordinary Windows and ordinary Pixmaps retain their existing
+core behavior.
+
+Present continues to identify the content Pixmap through its existing
+PresentPixmap request. When that request is accepted, the server snapshots
+the Pixmap's complete IRIS association along with the content reference.
+The association describes the source samples of that Pixmap. Frame Metadata,
+when supplied, remains a separate one-shot value associated with the exact
+Present Window and serial; it describes the final frame at the presentation
+boundary and must not be inferred from the source Pixmap's Image Description.
+
+Composite and IRIS content have different object contracts. The existing
+CompositeNameWindowPixmap operation names a core Pixmap with the Window's
+ordinary X11 depth and Pixmap semantics. It must not silently return a
+non-core FP16 allocation, claim that a 64-bpp buffer is an ordinary core
+Pixmap, or down-convert IRIS content merely to satisfy the legacy interface.
+Composite continues to provide the Window hierarchy, redirection, geometry,
+stacking, clipping, and Damage behavior defined by its existing protocol.
+
+**Preferred proposal: a separate compositor-facing IRIS Surface.** A Surface
+is an IRIS-managed content object associated with a Window, not a core
+Drawable or Pixmap. A negotiated compositor-facing interface may publish
+immutable Surface buffer generations corresponding to accepted Window
+content updates. Each generation describes the actual samples it exposes,
+including its Pixel Format, Image Description, dimensions, storage planes,
+and synchronization requirements. The compositor acquires and releases
+generations through IRIS operations; it continues to use Composite for
+ordinary Window relationships and geometry.
+
+A Surface generation may reference the submitted Pixmap storage directly
+when its format and synchronization are suitable, or may reference a
+server-produced buffer when conversion or another implementation step is
+required. The protocol describes the resulting samples and their lifetime;
+it does not prescribe where a color transform executes. Any implementation
+that changes the samples must expose a Pixel Format and Image Description
+that describe the resulting content, not the original source by assumption.
+
+The separate-Surface proposal avoids changing CompositeNameWindowPixmap's
+core Pixmap contract and avoids making ordinary core drawing, GC, Render,
+DRI3, or Pixmap depth/bpp rules implicitly understand FP16. Extending the
+existing Composite backing object instead would require a separately
+negotiated format contract throughout those interfaces and is not assumed to
+be safe merely because Composite can name a Pixmap.
+
+The following details remain open before this proposal can become normative:
+- whether a Surface is created explicitly or exists only while a compositor
+  subscribes to an IRIS-capable Window;
+- how the compositor proves ownership of Composite redirection and obtains
+  authorization to subscribe;
+- how Window content generations are announced, acquired, superseded, and
+  released, including fences and resize;
+- whether a Window may switch between ordinary and IRIS content while
+  redirected, and the required behavior when the compositor lacks the
+  negotiated Surface capability;
+- whether the initial implementation needs Surface handoff at all, or only
+  the Pixmap and Present metadata portions of IRIS.
+
+This proposal does not change the existing Present or Composite wire
+protocols and does not make Surface handoff a prerequisite for using Image
+Descriptions or querying output capabilities.
+
 ### 3.3. Output Color Capabilities
 
 Output Color Capabilities describe what a display output can support and
@@ -852,24 +928,32 @@ the complete IRIS image association on a Pixmap. Setting the association
 names both a Pixel Format and an Image Description. The Pixel Format
 must be compatible with the Pixmap's screen, depth, and bits-per-pixel value,
 and the Image Description must be valid for the component model exposed by
-that format. The exact
-validation rules for component counts, numeric types, and code-range
-semantics remain TBD. Setting an association atomically replaces any
-previous association. If validation fails, the existing association remains
-unchanged. Querying reports both resource XIDs, or an explicit untagged
-result. Detaching removes the complete association and is harmless when the
-Pixmap is already untagged. In the initial profile, the requesting client
-must own the Pixmap and both referenced resources. These operations are
-independent of Present and do not alter the Pixmap's X11 storage format.
-Destroying either referenced resource also removes all Pixmap associations
-that refer to it, so subsequent queries report those Pixmaps as untagged.
-Association requests and resource destruction are ordered with other
-requests on the same X11 connection; a later request that consumes the
+that format. The exact validation rules for component counts, numeric types,
+and code-range semantics remain TBD.
+
+Set and replace use the same operation. The server first validates ownership,
+resource types, format/Pixmap compatibility, and the complete format/description
+pair. It obtains the internal references needed by the new association before
+changing the Pixmap. Only after all validation and reference acquisition
+succeed does it atomically replace the old pair with the new pair. If any
+validation or allocation step fails, the old association remains unchanged.
+The operation never exposes an intermediate state containing only one member
+of the pair.
+
+Querying reports both resource XIDs, or an explicit untagged result.
+Detaching removes the complete pair and is harmless when the Pixmap is already
+untagged. In the initial profile, the requesting client must own the Pixmap
+and both referenced resources. These operations are independent of Present
+and do not alter the Pixmap's X11 storage format. Destroying either referenced
+resource invalidates its XID and detaches the complete association from every
+Pixmap that refers to it; subsequent queries of those Pixmaps report them as
+untagged. Association requests and resource destruction are ordered with other
+requests on the same X11 connection; a later operation that consumes the
 Pixmap observes the state established by all earlier requests from that
-connection. Each consuming operation snapshots the complete association
-when the server accepts that operation. Any alpha-association information
-remains distinct from the reusable color encoding and is not included in
-these operations in the initial model.
+connection. Each consuming operation snapshots the complete association when
+the server accepts that operation. Any alpha-association information remains
+distinct from the reusable color encoding and is not included in these
+operations in the initial model.
 
 ### 4.3. Output Requests
 
@@ -937,57 +1021,68 @@ the associated frame as though it were correctly tagged.
 
 The proposed lifetime rules follow the object model in Section 3.6.
 
-### 7.1. Image Description Resources
-
 Image Descriptions are normal client-created X11 resources. Their color
 encoding is immutable after successful creation and their XIDs are destroyed
 explicitly or when their owning client disconnects. Invalidating the XID and
 releasing the underlying object are separate operations: destroying an Image
 Description immediately makes its XID unavailable for subsequent requests
-and removes every Pixmap association to that description. A subsequent query
-of any such Pixmap therefore reports it as untagged. The server must not
-require clients to detach all associations before destroying the description.
+and detaches the complete Pixmap association from every Pixmap that refers to
+it. A subsequent query of any such Pixmap therefore reports it as untagged.
+The server must not require clients to detach all associations or wait for
+queued consumers before invalidating the XID.
 
 Each Pixmap association holds internal references to both its Image
 Description and Pixel Format. Replacing or detaching the association releases
-both references; destroying the Pixmap releases both references. Destroying
-an Image Description detaches all Pixmaps that refer to it and releases those
-association references. The object itself is freed only after all internal
-references have been released. Operations accepted before the
-destroy request retain their own references and may complete or be cancelled
-using the immutable description, even though its XID is no longer valid.
-They must not resolve the XID again during execution.
+both association references; destroying the Pixmap releases its association
+references. Destroying an Image Description detaches all Pixmaps that refer to
+it and releases those association references. The Image Description object
+itself is freed only after all association and accepted-operation references
+have been released. Operations accepted before the destroy request retain
+their own references and may complete or be cancelled using the immutable
+description, even though its XID is no longer valid. They must not resolve
+the XID again during execution.
+
+Invalidating an XID does not reserve its numeric value until every accepted
+operation has completed. If the XID is later reused for a new resource, that
+resource is a distinct object. Already accepted work continues to reference
+the original object by its retained internal reference and must never resolve
+the reused XID or become associated with the new object.
 
 In the initial profile, a client may set, query, or detach an association
 only for Pixmaps, Image Descriptions, and Pixel Formats it owns. Cross-client
 sharing and broader access checks remain future design work.
-
-### 7.2. Pixel Format Resources
 
 Pixel Formats are normal client-created X11 resources. Their component
 mapping and numeric representation are immutable after successful creation.
 Their XIDs are destroyed explicitly or when their owning client disconnects.
 Invalidating the XID and releasing the underlying object are separate
 operations: destroying a Pixel Format immediately makes its XID unavailable
-for subsequent requests and removes every Pixmap association that refers to
-it. A subsequent query of any such Pixmap therefore reports it as untagged.
-The server must not require clients to detach all associations before
-destroying the format.
+for subsequent requests and detaches the complete Pixmap association from
+every Pixmap that refers to it. A subsequent query of any such Pixmap
+therefore reports it as untagged. The server must not require clients to
+detach all associations or wait for queued consumers before invalidating the
+XID.
 
 Each Pixmap association holds an internal reference to its Pixel Format.
 Replacing or detaching the association releases the Pixmap's reference to
-the previous format; destroying the Pixmap releases its association. Destroying
-a Pixel Format detaches all Pixmaps that refer to it and releases those
-association references. The object itself is freed only after all internal
-references have been released. Operations accepted before the destroy request
-retain their own references and may complete or be cancelled using the
-immutable format, even though its XID is no longer valid. They must not
-resolve the XID again during execution.
+the previous format; destroying the Pixmap releases its association
+references. Destroying a Pixel Format detaches all Pixmaps that refer to it
+and releases those association references. The Pixel Format object itself is
+freed only after all association and accepted-operation references have been
+released. Operations accepted before the destroy request retain their own
+references and may complete or be cancelled using the immutable format, even
+though its XID is no longer valid. They must not resolve the XID again during
+execution.
+
+Invalidating an XID does not reserve its numeric value until every accepted
+operation has completed. If the XID is later reused for a new resource, that
+resource is a distinct object. Already accepted work continues to reference
+the original object by its retained internal reference and must never resolve
+the reused XID or become associated with the new object.
 
 In the initial profile, a client may set, query, or detach an association
 only for Pixmaps, Pixel Format resources, and Image Description resources it
-owns. Cross-client sharing and broader access checks remain future design
-work.
+owns. Cross-client sharing and broader access checks remain future design work.
 
 ### 7.3. Output Queries
 
@@ -1011,26 +1106,43 @@ the number and total size of pending associations per client.
 Once consumed, the association cannot be reused, including after Present
 serial wraparound or reuse.
 
-### 7.5. Queued Work
-
 When the server accepts an operation that reads a Pixmap, it snapshots the
 Pixmap's complete IRIS image association (Pixel Format and Image Description)
-for that operation. The operation retains internal references to both
-immutable resources until it completes or is cancelled. A later replacement,
-detach, or destruction of either resource's XID affects only operations
-accepted after that state change; it must not retroactively change the
-interpretation of work already accepted by the server. Destroying either XID
-also detaches all Pixmap associations that refer to it, but does not revoke
-references held by already accepted operations. This rule applies to
-presentation operations as well as other server-side operations that consume
-Pixmap content.
+for that operation. Acceptance means that request validation has succeeded
+and the server has committed the operation to execution or a queue; it is not
+merely receipt of request bytes and does not wait until a GPU job begins. The
+snapshot must be taken before the operation can be dispatched asynchronously.
 
+The accepted operation retains the Pixmap storage/reference needed to read
+the submitted content and internal references to both immutable association
+resources until it completes or is cancelled. If the Pixmap is untagged at
+acceptance, the operation retains that untagged interpretation. A later
+replacement, detach, or destruction of either resource's XID affects only
+operations accepted after that state change; it must not retroactively change
+the interpretation of work already accepted by the server. Destroying either
+resource XID also detaches all Pixmap associations that refer to it, but does
+not revoke references held by already accepted operations. The operation
+must use its snapshot and retained references; it must never resolve the
+original resource XIDs again during execution.
+
+Destroying a Pixmap invalidates its public XID and removes its current
+association, but does not require the server to wait for already accepted
+consumers. Those consumers retain the Pixmap storage and association objects
+they need until completion or cancellation. Reuse of the Pixmap's numeric XID
+creates a distinct resource and must not redirect an older operation to the
+new Pixmap.
+
+This rule applies to Present operations and to asynchronous rendering or
+other server-side operations that consume Pixmap content. A synchronous
+operation may release its temporary references when the request has finished.
 Frame Metadata has its own one-shot lifetime and is retained independently
 until its matching Present operation completes or is cancelled. Destroying a
 client-visible resource, replacing a Pixmap association, or detaching it must
 not cause use-after-free or retroactively alter the semantics of queued work.
 
-Exact resource-sharing, access-check, and failure-cleanup rules remain TBD.
+Cross-client resource sharing, exact failure cleanup for each asynchronous
+consumer, and the cancellation points at which references are released remain
+TBD.
 
 ## 8. Present Integration
 
