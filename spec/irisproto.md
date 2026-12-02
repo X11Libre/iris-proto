@@ -1555,6 +1555,98 @@ backend storage-identity support, and the complete audit of other direct
 exporters remain TBD. This is a candidate design, not an approved
 implementation contract.
 
+### 3.2.8. Candidate per-screen Surface backend capability gate
+
+Surface support is an end-to-end per-screen capability, not a synonym for
+the presence of Glamor, DRI3, EXA, or an FP16 texture format. The server
+must not advertise or activate Surface publication unless the selected
+screen provider can prove every required part of the source-to-compositor
+contract. A partial capability must not be reported as usable Surface
+support.
+
+The internal capability assessment should keep these requirements
+independent so diagnostics can identify the missing part:
+
+- **Source-write coverage:** every supported writer of the redirected
+  Window backing Pixmap reports dirty state after command submission,
+  through the Damage wrappers or a narrow writer hook. Child-window and
+  geometry false positives are acceptable; silent missed writes are not.
+- **Source-revision serialization:** for each writer queue, the provider
+  can place the snapshot read after all writes in the selected revision and
+  prevent later writes from overlapping that read. A one-way acquire fence
+  is insufficient. Synchronous CPU completion, same-queue ordering, or a
+  proven two-sided cross-queue dependency may satisfy this requirement.
+- **Direct-writer exclusion:** all audited client-visible writable
+  buffer/export paths are gated by the storage exposure record, and
+  pre-existing exposure is detected before source admission. If a DDX or
+  extension path can hand out a writable alias without passing the gate,
+  Surface support is unavailable for that screen.
+- **Transform target support:** the backend can allocate and render the
+  negotiated FP16 compositor format with the required channel and alpha
+  semantics, import or sample every supported source format, and validate
+  dimensions, modifiers, and resource limits at runtime.
+- **Handoff and producer completion:** the backend can export the complete
+  buffer descriptor and FDs and provide a producer fence that covers every
+  write to the immutable output generation. The compositor must be able to
+  wait on that dependency before sampling.
+- **Consumer release and reuse:** the backend can import or otherwise
+  consume the compositor's release dependency and order reuse after all
+  consumer reads. A no-use release is valid only when the consumer submitted
+  no read. Without a proven release path, allocations must remain
+  quarantined; a timeout is never proof of completion. A backend that
+  cannot bound this quarantine safely must not advertise Surface support.
+- **Physical lifetime and teardown:** source snapshots, published buffers,
+  and their synchronization objects remain valid across Window/Context
+  invalidation and provider shutdown. The provider can stop new work,
+  unregister callbacks, and retain or quarantine outstanding allocations
+  until safe destruction is proven.
+
+These are conjunctive requirements for the initial asynchronous Surface
+profile. A provider may expose narrower internal diagnostics or a future
+separately specified synchronous profile, but it must not turn a missing
+requirement into a best-effort or silently blocking fallback. In particular,
+routine whole-context `glFinish()` is not the default substitute for missing
+cross-queue synchronization.
+
+The current audited backends illustrate the distinction:
+
+- **MI/fb software:** relevant software writes and snapshot copies are
+  synchronous where covered by Damage. This can satisfy source reporting
+  and source ordering for those paths, but does not by itself provide the
+  FP16 allocation, compositor FD handoff, or GPU release-fence lifecycle.
+- **Glamor:** operations and snapshot copies on the same screen GL context
+  are ordered. `glamor_egl_flush_fence_fd()` can export a native-fence
+  `sync_file` for preceding work in that context. The current tree has no
+  corresponding generic IRIS import/server-side wait path for a compositor
+  release fence, and the export helper does not order client DRI3, other GL
+  contexts, video engines, or private queues. Glamor alone therefore does
+  not prove the complete asynchronous Surface contract.
+- **EXA:** a driver may prove same-engine queue ordering, while
+  `exaWaitSync()`/`WaitMarker` provides screen-wide completion for CPU
+  access. It is not a generic per-Pixmap fence or a release-fence import
+  mechanism. The actual driver must additionally cover asynchronous
+  UploadToScreen/DownloadFromScreen callbacks and all other writers.
+- **Vendor/private DDX and video engines:** unsupported until both dirty
+  reporting and two-sided synchronization are explicitly provided and
+  audited. The absence of a generic hook must not be treated as evidence
+  that writes are synchronous.
+
+Capability is evaluated for the complete screen/provider instance and its
+active runtime configuration. It must not be inferred from a single
+successful FP16 allocation, a DRI3 version, a Present version, or a
+standalone native-fence export. IRIS Surface remains independent of the
+DRI3 and Present protocol extensions; those APIs may be used internally as
+implementation building blocks but are not prerequisites for the public
+Surface contract.
+
+If any required capability is absent or later becomes unavailable, the
+server must not publish a new Surface generation from that provider. It
+must suspend or revoke the affected subscription according to the
+established lifecycle rules, preserve already acquired output leases, and
+keep legacy Composite behavior unchanged. The exact capability-query
+representation, runtime transition events, and whether a constrained
+synchronous profile is worth specifying remain TBD.
+
 ### 3.3. Output Color Capabilities
 
 Output Color Capabilities describe what a display output can support and
