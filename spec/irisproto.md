@@ -819,6 +819,67 @@ dependency. A transport without verified FD passing must report the
 compositor handoff unsupported; it must not send a descriptor without its
 FDs.
 
+**Preferred identity and ownership proposal (not owner-approved or wire-frozen).**
+Use a client-owned **Compositor Context resource** as the public authority
+handle, but do not create a separate public XID for each Surface or content
+generation.
+
+- Creating a context binds it to exactly one X screen and atomically claims
+  the compositor role for that screen. At most one active context may own a
+  screen. A client needing compositor access on multiple X screens creates
+  one context per screen. A failed claim creates no partially active context.
+- The context is a normal client-owned X11 resource. Its XID is the handle
+  used by requests to subscribe to Windows and acquire announced generations.
+  The server-side context records the owning client connection and a
+  non-reusable internal incarnation/epoch; the XID alone is never treated as
+  a durable identity.
+- A Surface is server-managed state associated with a Window while that
+  Window is subscribed through a context. It is not independently allocated,
+  named, queried, or destroyed by a client-visible Surface XID. This avoids a
+  second resource namespace for an object whose existence and authority are
+  already determined by the context, Window, and Composite redirect state.
+- One context may subscribe to multiple Windows on its screen. The
+  subscription is keyed internally by the context incarnation and the
+  Window's lifetime, not just its numeric XID. The initial authorization
+  candidate remains that the context owner must also own the Window's
+  Composite manual-redirection registration.
+- Each context allocates a strictly increasing 64-bit generation number
+  across all its subscriptions. It is never reset when a Window is
+  unsubscribed, destroyed, or recreated, and is never reused within that
+  context incarnation. A notification carries the context XID, Window XID,
+  and generation number; the server resolves them only while the matching
+  context incarnation and Window subscription remain active.
+- A successful acquire returns a separate opaque 64-bit lease token. Release
+  identifies the acquired lease by this token, rather than requiring the
+  context or Window resource to remain valid. Tokens are unique within the
+  connection epoch and are never reused during it. This permits an already
+  acquired generation to be released after context destruction or Window
+  teardown without keeping their public XIDs valid.
+- Destroying the context, losing its owning connection, or relinquishing the
+  screen claim immediately invalidates the context XID, prevents new
+  subscriptions/acquires/publications, and revokes unacquired generations.
+  Already acquired leases retain their generation, storage, and metadata
+  references until ReleaseBuffer establishes safe completion. If the client
+  disconnects before release, those leases are quarantined until the backend
+  proves completion or safely destroys the underlying allocation.
+- Unsubscribing or losing Composite manual redirection revokes that Window's
+  Surface and all unacquired generations. Acquired leases remain valid under
+  the same lease-token rule. Destroying/recreating a Window with the same XID
+  creates a new Window lifetime and cannot alias the old subscription or
+  generation.
+- Context creation, claim acquisition, subscription, and revocation are
+  serialized by the server. A context must not become visible as the screen
+  owner until its resource and all required internal state have been
+  allocated successfully.
+
+This proposal deliberately separates three identities: the context resource
+is the public authority/ownership handle; the generation number identifies
+one immutable content snapshot; the lease token identifies one consumer's
+right to use that snapshot. It also separates public XID invalidation from
+internal generation and physical-allocation reclamation. Exact request
+semantics, error precedence, generation exhaustion behavior, and whether
+screen claim release is explicit or only context destruction remain TBD.
+
 **Provisional compositor authority.** A candidate v1 model uses an explicit,
 exclusive per-screen compositor claim, followed by per-Window subscription.
 The claiming client must also own Composite manual redirection for each
