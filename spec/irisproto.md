@@ -68,60 +68,151 @@ resources, RandR outputs, and presentation operations.
 
 ### 3.2. Image Color Descriptions
 
-Specify reusable resources that describe the meaning of image pixel values.
+An Image Description is a reusable IRIS resource that defines the color
+interpretation of image sample values. It describes source content; it does
+not describe a display output or the final composed frame.
 
-Topics to resolve:
+The current design proposal is:
 
-- predefined RGB color spaces and transfer functions;
-- chromaticities and white points;
-- luminance-related parameters;
-- ICC-based descriptions and profile transport;
-- extensibility for additional image representations, including future YUV
-  workflows;
-- validation and canonical representation of each description type.
+- An Image Description is created as a typed resource and can be referenced by
+  more than one image-bearing resource.
+- Once created, an Image Description is immutable. Changing its meaning
+  requires creating a new description and changing references to it. This
+  avoids races in which a client changes a description while the server or
+  compositor is using it for queued work.
+- The initial general model is RGB-oriented and can represent predefined
+  color spaces as well as explicitly parameterized spaces. The exact set of
+  primaries, white points, transfer functions, and luminance parameters is
+  TBD.
+- ICC-based descriptions and other image representations are extension points;
+  their transport and validation are not part of the initial HDR profile.
+- The association between an Image Description and image storage is a
+  separate relationship from the description resource itself. A pixmap is
+  the leading candidate for the initial association target; the exact
+  association requests and behavior for untagged drawables remain TBD.
+- Absence of an Image Description means that no IRIS source-color semantics
+  have been supplied. It must not be interpreted as implicit HDR metadata.
+
+An Image Description is not a substitute for Frame Metadata. In particular,
+mastering-display or content-light metadata for a final composed frame must
+not be stored as properties of an individual source pixmap.
+
+Topics still to resolve include the canonical representation, supported
+description types, numeric precision, validation, profile transport, resource
+sharing, and the precise image-storage association.
 
 ### 3.3. Output Color Capabilities
 
-Specify how clients query color-related output characteristics and
-capabilities.
+Output Color Capabilities describe what a display output can support and
+the relevant color state currently in effect.
 
-IRIS reuses RandR Output XIDs as output identities. It does not create a
-parallel output enumeration or identity namespace.
+IRIS uses the existing RandR Output XID as the output identity. It does not
+create an IRIS output resource, duplicate output enumeration, or expose
+CRTC, connector, plane, or other DRM/KMS object identifiers.
 
-Topics to resolve:
+The proposed interface is query-oriented:
 
-- capability discovery and representation;
-- supported color spaces and transfer functions;
-- HDR-related output properties;
-- distinction between supported, currently configured, and currently active
-  output state;
-- interaction with RandR changes and output hotplug.
+- A client supplies a RandR Output XID to an IRIS query.
+- The reply describes capabilities supported by that output separately from
+  the color mode or signaling state currently configured and active.
+- Output identity and topology changes continue to be owned by RandR. IRIS
+  must define how clients detect that a previously queried result may be
+  stale, preferably by relying on existing RandR configuration timestamps
+  and notifications rather than inventing a second output-change mechanism.
+- The initial HDR profile is read-only. IRIS does not configure output modes,
+  select a transfer function, or control display hardware through this query
+  interface.
+
+A query result is a snapshot, not a long-lived IRIS object. Clients must not
+assume that capabilities or active state remain unchanged after RandR reports
+a relevant output/configuration change.
+
+The exact capability vocabulary, active-state fields, and relationship to
+RandR properties are TBD.
 
 ### 3.4. Frame Color Metadata
 
-Specify metadata that applies to a particular frame at the presentation
-boundary rather than to an individual source image or window.
+Frame Metadata describes color information that applies to one final composed
+output frame at the presentation boundary. It is not metadata for an
+individual source pixmap, window, or Image Description.
 
-The initial use case is static HDR metadata describing the final composed
-output frame. The protocol must define the association with the exact
-presentation operation and prevent metadata from being reused for another
-frame.
+The initial use case is static HDR metadata for the final composed frame.
+The proposed association is deliberately one-shot and keyed by the tuple
+(client, Present window, Present serial). The client is implicit in the X11
+connection and must be part of the server-side key; the wire request need not
+accept a client identifier from the caller.
 
-Topics to resolve:
+The current request-ordering proposal is:
 
-- metadata schema and units;
-- validation and unsupported-value behavior;
-- association with a Present operation, including client, window, and Present
-  serial scoping;
-- one-shot versus persistent metadata semantics;
-- consumption, cancellation, and cleanup rules;
-- behavior when presentation fails.
+1. The client issues an IRIS Attach Present Frame Metadata request naming the
+   target Present window and serial and supplying the metadata.
+2. On the same X11 connection, the client then issues the matching Present
+   request using that window and serial.
+3. The server associates the metadata only with that matching operation and
+   consumes the association exactly once. It must never carry forward to a
+   later operation, even if a serial value is reused.
+4. If the client does not submit the matching Present request, it can cancel
+   the pending association. Client disconnection also releases all pending
+   associations.
+
+This ordering uses normal X11 request ordering to avoid a race in which the
+Present operation is processed before its metadata is available. An attachment
+must not retroactively modify a Present request that has already been
+processed. The specification must define duplicate attachments, cancellation,
+serial reuse, pending-association limits, and cleanup after a rejected or
+failed Present operation.
+
+Frame Metadata describes the final composed output frame. It must not be
+inferred from, or automatically copied from, any source Image Description.
+The server resolves the affected output from the Present operation and its
+presentation context; clients continue to identify outputs through RandR.
+
+The exact metadata schema, units, validation rules, and unsupported-value
+behavior remain TBD.
 
 ### 3.5. Separation of Color Semantics
 
-Specify the distinction between source image descriptions, output capabilities,
-and frame-specific output metadata. Do not conflate source-image properties
-with metadata describing the final composed frame.
+The three concepts have distinct subjects and lifetimes:
+
+| Concept | Describes | Identity / lifetime |
+| --- | --- | --- |
+| Image Description | Meaning of source image sample values | Reusable IRIS resource; proposed immutable semantics |
+| Output Color Capabilities | Supported and currently active color behavior of a display output | Existing RandR Output XID; query snapshot |
+| Frame Metadata | Color metadata for one final composed output frame | One-shot association with one Present operation |
+
+An Image Description may be referenced by image storage and may influence how
+the server or compositor interprets source content. Output capabilities
+describe the destination. Frame Metadata describes the particular result
+being sent to that destination. None of these concepts substitutes for
+another.
+
+The protocol must preserve this separation even if a future implementation
+uses one or more of them together while rendering or presenting a frame.
+
+### 3.6. Proposed Object and Reference Model
+
+The current model contains one reusable IRIS resource class and two
+non-resource interfaces:
+
+- **Image Description resource:** allocated and owned using normal X11
+  resource rules. The resource is immutable after creation. Its identifier
+  may be referenced by image-bearing resources according to the eventual
+  association rules.
+- **Output query interface:** accepts a RandR Output XID and returns a
+  snapshot. It does not allocate an IRIS output object or create a second
+  output identity namespace.
+- **Pending Frame Metadata association:** temporary server-side state keyed
+  by the requesting client, Present window, and Present serial. It is
+  consumed by one matching Present operation or removed by explicit
+  cancellation, client disconnection, or the specified failure cleanup path.
+
+This model intentionally avoids making every color-related concept an X11
+resource. Only state that benefits from reuse and independent lifetime needs
+an IRIS resource identifier. Output identity already exists in RandR, while
+frame metadata is inherently tied to a single presentation operation.
+
+The exact X11 resource ownership/sharing rules and the image-storage
+association mechanism remain open.
 
 ## 4. Requests
 
@@ -134,16 +225,36 @@ length, fields, validation, reply, and errors.
 
 ### 4.2. Image Description Requests
 
-**TBD:** Creation, query, modification (if supported), and destruction of
-image-description resources.
+The proposed request set covers creation, querying, and destruction of
+immutable Image Description resources. A modification request is not
+currently proposed; clients create a replacement description when semantics
+change.
+
+The request that associates a description with image storage is a separate
+part of the model and remains TBD. Pixmap association is the leading initial
+candidate.
 
 ### 4.3. Output Requests
 
-**TBD:** Querying output color capabilities and state using RandR Output XIDs.
+The proposed interface is a query taking a RandR Output XID and returning
+supported capabilities plus separately identified configured/active state.
+It does not create an output resource and does not change RandR configuration.
+
+Exact request and reply fields are TBD.
 
 ### 4.4. Frame Metadata Requests
 
-**TBD:** Associating frame metadata with a specific Present operation.
+The proposed interface includes:
+
+- an Attach Present Frame Metadata request naming a Present window and serial
+  and carrying the frame metadata;
+- a cancellation request for a pending association that will not be used.
+
+The attachment is scoped to the requesting client by virtue of the X11
+connection. It must be issued before the matching Present request on that
+connection. The matching Present operation consumes the attachment once.
+
+Exact request names, field layouts, validation, and error behavior are TBD.
 
 ### 4.5. Request Encoding
 
@@ -187,19 +298,53 @@ the associated frame as though it were correctly tagged.
 
 ## 7. Resource Model and Lifetimes
 
-Specify resource ownership, client association, destruction, and cleanup when
-a client disconnects.
+The proposed lifetime rules follow the object model in Section 3.6.
 
-For every resource type, define:
+### 7.1. Image Description Resources
 
-- who creates and owns it;
-- whether it can be shared between clients;
-- whether it is mutable;
-- how references are held and released;
-- what happens when the owning client disconnects;
-- how pending presentation operations interact with resource destruction.
+Image Descriptions are normal client-created X11 resources. They are immutable
+after successful creation and are destroyed explicitly or when their owning
+client disconnects. The specification must define whether cross-client
+references are permitted; the initial profile may restrict use to the
+creating client.
 
-**TBD:** Exact resource types and lifetime rules.
+If an Image Description is referenced by image storage, the implementation
+must define whether the reference is held by that storage resource and how it
+is released when either side is destroyed. Destruction of the description
+must not leave a dangling reference or change the meaning of already queued
+work.
+
+### 7.2. Output Queries
+
+Output query results do not create resources and have no independent lifetime.
+They describe the RandR Output identified by the supplied XID at query time.
+Clients use RandR notifications/configuration changes to know when to query
+again.
+
+### 7.3. Pending Frame Metadata
+
+A pending Frame Metadata association is temporary server-side state owned by
+the client that issued the attachment. It is keyed by client, Present window,
+and Present serial.
+
+The association is removed exactly once when consumed by the matching Present
+operation. It is also removed by explicit cancellation or client
+disconnection. The specification must define cleanup when the matching
+Present request is invalid, rejected, or cannot be submitted, and must bound
+the number and total size of pending associations per client.
+
+Once consumed, the association cannot be reused, including after Present
+serial wraparound or reuse.
+
+### 7.4. Queued Work
+
+If a Present operation has consumed an Image Description reference or Frame
+Metadata, the implementation must retain whatever internal references are
+needed until that operation completes or is cancelled. Destroying the
+client-visible resource must not cause use-after-free or retroactively alter
+the semantics of queued work.
+
+Exact resource-sharing, reference, and failure-cleanup rules remain TBD.
 
 ## 8. Present Integration
 
@@ -212,8 +357,18 @@ the presentation boundary together with that frame. A failure to validate or
 submit the metadata-bearing presentation must not silently degrade into an
 untagged presentation.
 
-**TBD:** Required Present version, request association, serial handling,
-completion/idle behavior, cancellation, and error propagation.
+The proposed metadata attachment is submitted before the matching Present
+request on the same connection. The server matches by the requesting client,
+window, and serial, then consumes the association once.
+
+The initial HDR implementation must apply the metadata at the presentation
+boundary together with the corresponding frame. If validation or submission
+of a metadata-bearing presentation fails, the server must not silently
+continue by presenting that frame as untagged or by taking an unapproved
+fallback path.
+
+The required Present version, exact failure semantics, completion/idle
+interaction, and cancellation behavior are TBD.
 
 ## 9. Security and Resource Limits
 
@@ -247,9 +402,15 @@ Describe interaction with:
 Define the subset required for the first HDR-oriented implementation.
 
 The initial profile is expected to cover output HDR capability discovery and
-static metadata associated with a specific Present operation. Full ICC profile
-management, general-purpose color transforms, calibration, 3D LUT control,
-and comprehensive YUV color management are outside this initial profile.
+static metadata associated with a specific Present operation. It does not
+require the full Image Description resource model or image-storage association
+to be implemented in the first milestone. Those facilities remain part of
+the general Iris architecture and must not be designed in a way that prevents
+their later addition.
+
+Full ICC profile management, general-purpose color transforms, calibration,
+3D LUT control, and comprehensive YUV color management are outside this
+initial profile.
 
 **TBD:** Exact mandatory features, optional features, and conformance tests.
 
