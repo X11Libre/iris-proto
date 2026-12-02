@@ -1157,7 +1157,6 @@ Pixmap alias/export path, XACE callback ordering, DDX behavior, and the
 compatibility impact on existing Composite consumers. It is not yet an
 approved implementation decision.
 
-
 Routine whole-context `glFinish()`
 must not be the default; whether a deliberately synchronous fallback is
 offered as a constrained compatibility mode remains TBD. The exact internal
