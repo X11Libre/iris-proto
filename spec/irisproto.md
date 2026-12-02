@@ -1721,27 +1721,68 @@ queues, or mark that Window's Surface path unsupported.
 The current modesetting/GLAMOR call chain makes the distinction concrete.
 `ms_dri2_copy_region2()` queues the GC CopyArea operation and explicitly
 defers batch submission. The generic DRI2 path reports Damage immediately
-after the DDX callback returns. During the subsequent server block-handler
-phase, modesetting's `msBlockHandler()` invokes the previously installed
-BlockHandler first; with GLAMOR active, that is GLAMOR's
-`_glamor_block_handler()`, which calls `glamor_flush()`. Thus the normal
-GLAMOR path eventually submits the queued work, but the Damage callback is
-not that submission point and IRIS has no per-copy completion notification
-at that point.
+after the DDX callback returns. Damage is therefore not the submission
+boundary and must not trigger the snapshot.
 
-`glamor_egl_flush_fence_fd(screen)` is a possible producer-side building
-block: it makes that screen's GL context current, creates an EGL native-fence
-sync, calls `glFlush()`, and duplicates the native fence FD. The resulting
-`sync_file` can represent preceding commands in that GL context. It does
-not by itself make a primary-screen snapshot wait for work submitted on the
-secondary screen. The current Xserver tree exposes no corresponding generic
-IRIS EGL native-fence import/wait path. A usable DRI2 PRIME implementation
-would therefore need a provider/DDX integration point after the secondary
-writer's GL flush, plus a proven import/wait or other two-sided dependency
-on the primary snapshot queue. Merely moving snapshot scheduling to an
-arbitrary Damage callback or server BlockHandler is insufficient unless
-that exact cross-screen ordering is established. If the provider cannot
-supply both sides, the affected Surface path remains unsupported.
+The server has a more suitable ordering hook than its BlockHandler:
+`ProcDRI2CopyRegion()` queues the DRI2 reply after `DRI2CopyRegion()`
+returns. `FlushClient()` invokes the global `FlushCallback` immediately
+before writing buffered output to the client. A DDX can register a callback
+there and, when it has pending DRI2 PRIME writes, flush the relevant GL
+context and export a fence before the DRI2 round-trip reply reaches the
+client. This is the right candidate boundary for preserving the DRI2
+round-trip ordering. It can also cover swap-completion output, provided the
+pending writer is recorded before that output is flushed.
+
+Do not substitute the modesetting BlockHandler for this hook. The server
+calls `BlockHandler()` from `WaitForSomething()`, whereas the dispatch
+loop calls `FlushAllOutput()` after processing a client slice. The
+BlockHandler is therefore not, by itself, proof that GL work has been
+submitted before the DRI2 reply is written. The comment in
+`ms_dri2_copy_region2()` refers to a "flush callback chain", but no
+GLAMOR/modesetting registration on the OS `FlushCallback` was found in the
+current tree. The precise existing chain alluded to by that comment remains
+unidentified; an implementation must not silently assume it is the
+BlockHandler chain.
+
+`glamor_egl_flush_fence_fd(screen)` is a suitable producer-side building
+block once called at the verified pre-reply boundary: it makes that screen's
+GL context current, creates an EGL native-fence sync, calls `glFlush()`,
+and duplicates the native fence FD. The resulting `sync_file` represents
+preceding commands in that GL context. For batching, the DDX can retain a
+pending-write list and export one fence for the flushed batch, associating
+that fence with every affected storage record, rather than forcing a flush
+for each CopyArea.
+
+The consumer-side candidate is to import that `sync_file` into the
+primary screen's EGL context as an `EGL_ANDROID_native_fence_sync` object
+and enqueue `eglWaitSyncKHR()` (requiring `EGL_KHR_wait_sync`) before
+issuing the primary snapshot commands. This is a GPU-side wait in the
+consumer command stream, not a CPU wait. The current Xserver tree has the
+producer/export half but no corresponding generic EGL native-fence
+import/wait helper; capability probing and runtime import failure handling
+would be required. The FD ownership transfer on successful EGL import must
+be handled according to the EGL extension contract.
+
+DRI3 1.4 syncobj support is related infrastructure, not a complete shortcut.
+GLAMOR already imports a `sync_file` into a screen-local timeline syncobj
+and can export timeline points as `sync_file` FDs. Its import path falls
+back to a CPU poll if DRM import fails. The DRI3 request path associates an
+imported syncobj with a drawable's screen, but does not itself enqueue a
+GPU wait in the IRIS snapshot context. The kernel supports sharing syncobjs
+between DRM drivers and importing/exporting their fences as `sync_file`;
+that makes a cross-driver bridge plausible, but the EGL import/wait still
+needs to be supported by both relevant drivers. DRI3's current
+`SetDRMDeviceInUse` handling also explicitly leaves device-specific
+multi-GPU modifier negotiation unfinished.
+
+If the primary EGL driver cannot import/wait on the secondary fence, a
+CPU-side wait on the `sync_file` (or a synchronous `glamor_finish()`
+fallback on the producer) can preserve correctness but may stall the
+server. If neither a GPU-side dependency nor a reliable synchronous
+fallback is available, the affected Window's Surface path remains
+unsupported. No path may infer completion from Damage or from an
+unverified BlockHandler ordering.
 
 The storage-identity requirement in §3.2.7 also applies to shared Pixmap
 backings. In particular, Xserver has `PixmapShareToSecondary()` and
