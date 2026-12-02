@@ -1035,9 +1035,18 @@ uses one or more of them together while rendering or presenting a frame.
 
 ### 3.6. Proposed Object and Reference Model
 
-The current model contains two reusable IRIS resource classes and three
+The current model contains three reusable IRIS resource classes and three
 non-resource interfaces:
 
+- **Compositor Context resource (proposed):** allocated and owned using
+  normal X11 resource rules. Creation atomically establishes the exclusive
+  compositor claim for one logical X screen; failure leaves neither resource
+  nor claim. The Context is the authority handle for subscriptions and
+  generation acquisition. Destroying it or disconnecting its owner releases
+  the claim and invalidates the XID, while already acquired leases retain
+  independent internal references. The atomic create-and-claim lifecycle and
+  unified-logical-screen Xinerama intent are owner-approved; the detailed
+  identity and wire semantics remain provisional.
 - **Image Description resource:** allocated and owned using normal X11
   resource rules. The resource is immutable after creation. In the initial
   profile, its identifier may be associated only with Pixmaps owned by the
