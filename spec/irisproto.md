@@ -108,34 +108,113 @@ An Image Description is a reusable IRIS resource that defines the color
 interpretation of image sample values. It describes source content; it does
 not describe a display output or the final composed frame.
 
-The current design proposal is:
+The design separates three layers that must not be conflated:
 
-- An Image Description is created as a typed resource and can be referenced by
-  more than one image-bearing resource.
-- Once created, an Image Description is immutable. Changing its meaning
-  requires creating a new description and changing references to it. This
-  avoids races in which a client changes a description while the server or
-  compositor is using it for queued work.
-- The initial general model is RGB-oriented and can represent predefined
-  color spaces as well as explicitly parameterized spaces. The exact set of
-  primaries, white points, transfer functions, and luminance parameters is
-  TBD.
-- ICC-based descriptions and other image representations are extension points;
-  their transport and validation are not part of the initial HDR profile.
-- The association between an Image Description and image storage is a
-  separate relationship from the description resource itself. A pixmap is
-  the leading candidate for the initial association target; the exact
-  association requests and behavior for untagged drawables remain TBD.
-- Absence of an Image Description means that no IRIS source-color semantics
-  have been supplied. It must not be interpreted as implicit HDR metadata.
+- **Pixel storage format** describes how samples are stored: component
+  layout, channel order, bit depth, packing, and the presence and location of
+  channels. These properties are already described by the X11 image/pixmap
+  format and are not duplicated by an Image Description.
+- **Image color encoding** describes what the stored color component values
+  mean: colorimetry, transfer characteristics, and any code-value range
+  needed to interpret those components.
+- **Per-image auxiliary semantics** cover properties such as alpha
+  association that may differ between two images using the same color
+  encoding. They must not be accidentally made global properties of a
+  reusable color description.
+
+#### 3.2.1. Color Encoding Model
+
+The initial general model is RGB-oriented. An RGB Image Description is
+proposed to contain the following logical information:
+
+1. **RGB colorimetry:** either a well-known, predefined color-space
+   identifier with fully specified semantics, or explicitly supplied red,
+   green, and blue primary chromaticities plus a white-point chromaticity.
+   A parameterized space must be sufficiently defined to derive its RGB-to-
+   reference XYZ relationship unambiguously. The protocol must define the
+   chromaticity coordinate system, precision, valid ranges, and treatment of
+   degenerate or non-physical primary sets.
+2. **Transfer characteristics:** a well-known transfer-function identifier
+   or a parameterized transfer function from a precisely specified family.
+   The function applies to the encoded color components, not to alpha.
+   Identifiers must refer to defined mathematical behavior and, where
+   applicable, a named external standard revision; names such as "gamma" or
+   "HDR" alone are not sufficient.
+3. **Component code range:** where required, the mapping from stored component
+   code values to the normalized input domain of the transfer function. This
+   is distinct from the pixmap's bit depth and packing. The protocol must
+   distinguish full-range and any supported restricted-range encodings, and
+   define the behavior for values outside the nominal range.
+
+The model must be able to represent common SDR RGB encodings as well as HDR
+encodings. Candidate transfer characteristics include linear light, sRGB,
+standardized power-law/parametric SDR curves, SMPTE ST 2084 (PQ), and
+Hybrid Log-Gamma (HLG). This list is a design checklist, not an assigned
+wire enum or a commitment that all candidates are required in the first
+profile. The exact definitions, parameterization, and interoperability
+requirements remain to be specified.
+
+Transfer functions do not all have the same luminance semantics. In
+particular, PQ is an absolute display-referred encoding, while other common
+encodings are relative or require additional viewing/display assumptions.
+The Image Description model must make the luminance reference unambiguous
+where the selected transfer characteristic requires one. It must not infer
+absolute luminance from bit depth, output capability, or an unrelated
+mastering-display metadata block. The exact reference-white, nominal
+luminance, and HLG system/viewing parameters are still open design items.
+
+A predefined color-space identifier is a shorthand for a complete, stable
+set of colorimetry and transfer semantics. It must not silently change
+meaning between protocol revisions. A parameterized description must carry
+all values needed to determine its declared encoding; it must not rely on
+the server's current monitor, desktop profile, or implementation defaults.
+
+#### 3.2.2. Alpha and Storage Separation
+
+An Image Description defines color-channel interpretation, not pixel storage
+layout. It does not declare the pixmap depth, channel masks, component order,
+or whether an alpha channel physically exists.
+
+Alpha association is also not inherently a property of the color space:
+the same RGB encoding can be used by images with no alpha, straight alpha,
+or premultiplied alpha. If IRIS needs to expose alpha interpretation, it
+must do so as a separate property of the image-storage association (or of a
+separate image-view object), rather than making otherwise identical Image
+Descriptions distinct solely because of alpha handling. The protocol must
+define the mathematical domain in which premultiplication occurs; it must
+not leave implementations to guess whether encoded or linear-light RGB
+samples are premultiplied.
+
+The precise initial storage association target remains open. A pixmap is the
+leading candidate. The association must identify which Image Description
+applies to the image content without changing the pixmap's existing X11
+storage format or turning the description into a property of the final
+composed frame.
+
+#### 3.2.3. Resource Semantics
+
+An Image Description is created as a typed X11 resource and can be referenced
+by more than one image-bearing resource. Once created, it is immutable.
+Changing its meaning requires creating a new description and changing the
+relevant image-storage association. This avoids races in which a client
+changes a description while the server or compositor is using it for queued
+work.
+
+The association between an Image Description and image storage is a separate
+relationship from the description resource itself. Absence of an Image
+Description means that no IRIS source-color semantics have been supplied; it
+must not be interpreted as implicit HDR metadata or as a claim that the
+content uses a particular named RGB space.
 
 An Image Description is not a substitute for Frame Metadata. In particular,
 mastering-display or content-light metadata for a final composed frame must
-not be stored as properties of an individual source pixmap.
+not be stored as properties of an individual source pixmap. Such metadata
+belongs to the separate, one-shot Frame Metadata association.
 
-Topics still to resolve include the canonical representation, supported
-description types, numeric precision, validation, profile transport, resource
-sharing, and the precise image-storage association.
+Topics still to resolve include the exact description variants, predefined
+space registry, transfer-function registry and parameterization, numeric
+precision, code-range semantics, luminance references, alpha association,
+resource sharing, and the precise image-storage association.
 
 ### 3.3. Output Color Capabilities
 
@@ -262,13 +341,17 @@ length, fields, validation, reply, and errors.
 ### 4.2. Image Description Requests
 
 The proposed request set covers creation, querying, and destruction of
-immutable Image Description resources. A modification request is not
-currently proposed; clients create a replacement description when semantics
-change.
+immutable Image Description resources. Creation supplies one of the defined
+logical description variants and all values required by that variant. Querying
+returns the same semantic description that was created; it does not return
+server-selected defaults or mutable output state. A modification request is
+not proposed; clients create a replacement description when semantics change.
 
 The request that associates a description with image storage is a separate
 part of the model and remains TBD. Pixmap association is the leading initial
-candidate.
+candidate. Any alpha-association information must remain distinct from the
+reusable color encoding unless a later design demonstrates that it is
+intrinsically invariant for every image using that description.
 
 ### 4.3. Output Requests
 
@@ -338,11 +421,12 @@ The proposed lifetime rules follow the object model in Section 3.6.
 
 ### 7.1. Image Description Resources
 
-Image Descriptions are normal client-created X11 resources. They are immutable
-after successful creation and are destroyed explicitly or when their owning
-client disconnects. The specification must define whether cross-client
-references are permitted; the initial profile may restrict use to the
-creating client.
+Image Descriptions are normal client-created X11 resources. Their color
+encoding is immutable after successful creation and they are destroyed
+explicitly or when their owning client disconnects. The specification must
+define whether cross-client references are permitted; the initial profile may
+restrict use to the creating client. Storage layout and per-image alpha
+association are not silently inherited from the Image Description.
 
 If an Image Description is referenced by image storage, the implementation
 must define whether the reference is held by that storage resource and how it
