@@ -867,8 +867,8 @@ generation.
   connection epoch and are never reused during it. This permits an already
   acquired generation to be released after context destruction or Window
   teardown without keeping their public XIDs valid.
-- Destroying the context, losing its owning connection, or relinquishing the
-  screen claim immediately invalidates the context XID, prevents new
+- Destroying the context or losing its owning connection immediately
+  invalidates the context XID, releases the screen claim, prevents new
   subscriptions/acquires/publications, and revokes unacquired generations.
   Already acquired leases retain their generation, storage, and metadata
   references until ReleaseBuffer establishes safe completion. If the client
@@ -899,9 +899,9 @@ screen claim release is explicit or only context destruction remain TBD.
 
 **Provisional per-Window authorization.** The approved atomic Context create
 operation establishes the exclusive per-logical-screen compositor claim.
-Each subsequent per-Window subscription still needs a separate authorization check.
-The claiming client must also own Composite manual redirection for each
-subscribed Window. Automatic redirection, another client's manual redirect,
+Each subsequent per-Window subscription still needs a separate
+authorization check. The claiming client must also own Composite manual
+redirection for each subscribed Window. Automatic redirection, another client's manual redirect,
 and an unredirected Window do not establish authority. The
 `_NET_WM_CM_Sn` selection may help compositor discovery but is not server
 authorization. The exact Composite-private owner check, PanoramiX/Xinerama implementation
