@@ -300,12 +300,15 @@ be validated against the Pixmap's screen and depth when associated.
 
 The Pixel Format describes logical component extraction and numeric
 representation, not the physical byte order of the server's Pixmap storage.
-The exact relationship between logical component bit positions, X11 image
-byte/bitmap bit order, and server-internal Pixmap storage must be specified
-before explicit-layout wire fields are finalized. It must not be guessed from
-the target Window's Visual. Alpha presence is part of the component layout,
-but alpha association and the mathematical domain of premultiplication remain
-separate properties and are not defined by the Pixel Format itself.
+Its component bit positions refer to the logical per-pixel value, not byte
+offsets into a CPU pointer. X11 image byte order describes client image data;
+bitmap bit order applies to bitmap data. Neither alone describes a DDX's
+internal Pixmap backing storage. The Xserver/DDX implementation must provide
+the mapping from the logical pixel value to its actual backing storage. This
+mapping must not be inferred from the target Window's Visual. Alpha presence
+is part of the component layout, but alpha association and the mathematical
+domain of premultiplication remain separate properties and are not defined
+by the Pixel Format itself.
 
 The exact predefined format registry, explicit component-layout schema,
 supported numeric types, screen/depth compatibility rules, and validation
@@ -400,13 +403,36 @@ or alpha association. Its definition is complete at creation and cannot be
 modified; clients create a new Pixel Format when they need a different
 component layout or numeric representation.
 
-The resource may identify an existing core Visual or Render PictFormat, or
-contain an IRIS-defined component layout. Existing X11 identities are
-preferred when they express the required layout without loss. An explicit
-IRIS layout is used when existing identities are insufficient, including
-floating-point component representations. The format's compatibility with a
-particular Pixmap is checked when the association is set, not inferred from
-the Window that later presents the Pixmap.
+The resource may identify an existing core TrueColor Visual or direct Render
+PictFormat, or contain an IRIS-defined component layout. Existing X11
+identities are preferred when they express the required layout without loss.
+An explicit IRIS layout is used when existing identities are insufficient,
+including floating-point component representations. The format's
+compatibility with a particular Pixmap is checked when the association is
+set, not inferred from the Window that later presents the Pixmap.
+
+The proposed explicit RGB layout consists of component entries. Each entry
+identifies a logical component role (red, green, blue, or alpha), a numeric
+representation, and a bit offset within the logical per-pixel value.
+Normalized unsigned integer entries also supply a bit width; IEEE 754
+binary16 entries have a fixed width of 16 bits. The initial RGB model
+requires exactly one red, green, and blue component and permits at most one
+alpha component. Component fields must not overlap, and each field must fit
+within the Pixmap's bits-per-pixel value. Unused bits may remain. The initial
+model does not define signed integer, packed-float, or mixed component
+representations. Exact numeric enum values and wire encoding remain TBD.
+
+Bit offsets are numbered from the least significant bit of the logical
+per-pixel value. They are not byte offsets into CPU memory. The server's
+image byte order describes X11 image data; bitmap bit order applies to bitmap
+data. Neither is a component format or a complete description of a DDX's
+internal storage. The server and DDX must implement the mapping from the
+logical pixel value to their backing storage. The Pixel Format resource must
+not expose driver-specific storage details as a portable ABI.
+
+The format's compatibility with a particular Pixmap is checked against the
+Pixmap's actual screen, depth, and bits-per-pixel when the association is set.
+It is not inferred from the Window that later presents the Pixmap.
 
 A Pixmap's IRIS image association is a pair consisting of one Pixel Format
 and one Image Description. The Pixel Format extracts the components; the
@@ -415,6 +441,19 @@ The pair is replaced or detached atomically. A Pixmap without the pair is
 untagged under IRIS. Alpha association, if later exposed, is separate from
 both reusable resources and belongs to the image-storage association or a
 future image-view object.
+
+**Current Xserver implementation constraint:** the DIX scanline-padding
+lookup in
+[dix/dispatch.c](https://github.com/X11Libre/xserver/blob/366434b94001037a44f598a2fe084e2be297d524/dix/dispatch.c)
+currently has bits-per-pixel mappings only for 1, 4, 8, 16, 24, and 32 bits.
+The common XFree86 setup in
+[xf86Init.c](https://github.com/X11Libre/xserver/blob/366434b94001037a44f598a2fe084e2be297d524/hw/xfree86/common/xf86Init.c)
+advertises the usual depth-24 and depth-32 formats at 32 bits per pixel.
+Consequently, RGB binary16 (48 bits per pixel) and RGBA binary16 (64 bits
+per pixel) cannot be enabled merely by adding an IRIS Pixel Format resource.
+They require corresponding Xserver core scanline/image support and DDX support
+for the larger pixel storage. This is a current implementation limitation,
+not a permanent restriction on the IRIS model.
 
 ### 3.3. Output Color Capabilities
 
