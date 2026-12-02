@@ -463,12 +463,38 @@ The accelerated path has separate format constraints. glamor selects a
 `formats[33]` entry by Pixmap depth and currently configures conventional
 integer formats through 30/32-bit depths; its transfer path uses the
 corresponding Pixman format. Its DMA-BUF import maps DRM format from depth
-rather than the supplied bpp. DRI3 carries bpp in its import interface, but
-the current
+rather than the supplied bpp.
+
+DRI3's import requests already carry a bits-per-pixel field, and the DRI3
+screen callback receives both depth and bpp. This is an extension point, not
+general server support: the DDX callback must create and import the Pixmap.
+The current
 [`drm_format_for_depth()`](https://github.com/X11Libre/xserver/blob/366434b94001037a44f598a2fe084e2be297d524/Xext/dri3/dri3.c)
-mapping accepts only 16, 24, 30, and 32 bpp. Present itself checks Pixmap and
-Window depth equality, not whether the DDX can interpret or scan out the
-Pixmap's storage.
+mapping accepts only 16, 24, 30, and 32 bpp. The current glamor DRI3 import
+callbacks create a normal Pixmap from depth and select the DRM FourCC from
+depth alone, ignoring the supplied bpp in that selection. The modifier query
+also uses the depth/bpp pair through the limited DRI3 mapping. Thus merely
+sending bpp=64 in a DRI3 request cannot import an FP16 buffer through the
+current glamor path.
+
+There is a further distinction between a special imported Pixmap and the
+server's ordinary core Pixmap format. The server's
+`PixmapWidthPaddingInfo` has one scanline-layout entry per depth, derived
+from the server-wide pixmap formats; it is not a per-Pixmap layout registry.
+Core `PutImage` and `GetImage` calculate their ZPixmap wire stride with
+`PixmapBytePad(width, depth)`, so they use that depth's server-wide format
+rather than a special imported Pixmap's storage bpp. Core GC plane masks are
+also limited to the X11 pixel depth and cannot independently address all 64
+storage bits. A special FP16 Pixmap therefore cannot silently behave like an
+ordinary depth-32 drawable for all core image and GC operations. The initial
+implementation must either reject operations whose semantics cannot be
+preserved, or define explicit conversion/operation semantics for them.
+
+Present itself checks Pixmap and Window depth equality, not whether the DDX
+can interpret or scan out the Pixmap's storage. The modesetting driver's
+page-flip path subsequently checks the imported GBM format and its support
+on the active CRTCs. This allows format-specific scanout decisions, but does
+not supply the missing image interpretation or rendering path.
 
 Consequently, RGB binary16 (48 bits per pixel) and RGBA binary16 (64 bits
 per pixel) cannot be enabled merely by adding an IRIS Pixel Format resource
