@@ -1054,7 +1054,44 @@ server-internal backend synchronization capability: same-context/queue
 ordering plus an exported native fence may cover glamor-originated work;
 cross-queue or external writes require an explicit fence that the backend can
 wait/import or chain into the transform. If neither can be established, the
-affected Surface path is unsupported. Routine whole-context `glFinish()`
+affected Surface path is unsupported.
+
+An EGL import path is available on implementations that expose
+`EGL_ANDROID_native_fence_sync`: an incoming `sync_file` FD can be supplied
+to `eglCreateSyncKHR()` as `EGL_SYNC_NATIVE_FENCE_FD_ANDROID`. EGL takes
+ownership of that FD. To order subsequent work in glamor's current EGL client
+API context without blocking the calling thread, the implementation also
+needs `eglWaitSyncKHR()` from `EGL_KHR_wait_sync` (or the corresponding EGL
+1.5 core operation), and the bound client API must support server-side waits.
+This is a candidate way to import a producer dependency into the transform
+queue, not an existing IRIS facility: the audited Xserver code currently
+exports glamor native fences but has no corresponding native-fence import
+and wait path. EGL permits the server-side wait to be implemented either by
+the CPU or by GPU hardware, so this API does not guarantee a hardware-only
+non-blocking wait. A client-side wait would block the X server thread and is
+not the default strategy.
+
+Importing an acquire fence orders the transform after the producer work
+represented by that fence; it does not, by itself, stop later producer work
+from modifying the same backing storage while the transform reads it. A
+correct immutable snapshot therefore needs both sides of the ordering
+contract: all writes belonging to the selected source revision must precede
+the snapshot read, and later writes must not modify that storage until the
+snapshot read has completed (or the source must already be an immutable
+version). A single producer-completion fence establishes only the first
+condition. Buffer references alone do not prevent concurrent writes.
+
+Linux dma-buf sync-file export/import is a possible building block for
+implicit-sync interoperation: exporting with `DMA_BUF_SYNC_READ` captures
+the current writer dependencies, while importing a read fence with
+`DMA_BUF_SYNC_READ` makes subsequent implicitly synchronized writers wait
+for that read fence. However, the export/import sequence is not atomic; the
+kernel documentation explicitly requires userspace serialization against
+concurrent submissions when using this pattern. It therefore cannot be
+assumed to provide a race-free snapshot boundary for arbitrary X11 clients
+or explicit-sync producers. The backend must prove the required serialization
+for the actual producer path, or treat that Surface path as unsupported.
+ Routine whole-context `glFinish()`
 must not be the default; whether a deliberately synchronous fallback is
 offered as a constrained compatibility mode remains TBD. The exact internal
 abstraction and backend capability negotiation remain TBD.
