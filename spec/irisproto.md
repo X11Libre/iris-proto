@@ -1297,8 +1297,9 @@ but existing in-tree paths still call it. It internally performs
 `DamageRegionAppend()` followed immediately by
 `DamageRegionProcessPending()`, so a listener with report-after enabled is
 notified after the call. The glamor Xv path calls it after issuing its GL
-draw; EXA exposes `exaPixmapDirty()` as a driver notification helper; other
-callers include Composite geometry/repaint bookkeeping, Present flip
+draw; EXA's internal migration and glyph-cache paths use `exaPixmapDirty()`
+to mark pixmap updates (it is not a generic DDX writer-notification API);
+other callers include Composite geometry/repaint bookkeeping, Present flip
 completion, XDamage client requests, and xf86 rotation damage. These callers
 must be classified by whether they report actual source writes or only
 conservative/geometry damage. IRIS itself should use the explicit
