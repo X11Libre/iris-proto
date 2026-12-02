@@ -477,6 +477,23 @@ also uses the depth/bpp pair through the limited DRI3 mapping. Thus merely
 sending bpp=64 in a DRI3 request cannot import an FP16 buffer through the
 current glamor path.
 
+DRI3's buffer-import and modifier-query requests identify the storage format
+through the `depth`/`bpp` pair; they do not carry an arbitrary DRM FourCC.
+The DDX therefore selects one DRM format for a given pair. Standard DRI3
+cannot distinguish, for example, two different 64-bpp FP16 channel orders
+with the same X11 depth. Supporting multiple such layouts would require an
+additional format-selection mechanism, not just a more permissive bpp check.
+
+A possible first implementation profile, if we retain the existing DRI3 FD
+transport, is to define one canonical 64-bpp FP16 storage format and map the
+(depth 32, bpp 64) pair to it. Linux DRM defines formats such as
+`DRM_FORMAT_ABGR16161616F` (four binary16 components in RGBA memory order)
+and `DRM_FORMAT_XRGB16161616F` (three binary16 color components plus an
+unused field). The choice has consequences for alpha semantics and must be
+made explicitly; this is a candidate, not a protocol commitment. The
+alternative is an IRIS-specific import path that selects a Pixel Format or
+DRM format while reusing the existing DRI3 FD transport.
+
 There is a further distinction between a special imported Pixmap and the
 server's ordinary core Pixmap format. The server's
 `PixmapWidthPaddingInfo` has one scanline-layout entry per depth, derived
