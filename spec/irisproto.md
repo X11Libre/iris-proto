@@ -782,8 +782,8 @@ The generation identity must include the owning client connection epoch,
 screen, Window, and a monotonically increasing generation number. Generation
 numbers are not reused within an epoch. A new compositor connection or
 renegotiation receives a new epoch, so delayed events or releases cannot
-refer to a later generation. The exact client-visible context resource and
-wire representation of this identity remain open.
+refer to a later generation. The preferred Context resource makes the context incarnation implicit; the
+wire-visible representation of generation identity remains open.
 
 **Logical and physical lifetimes are distinct.** A logical content generation
 identifies one immutable transformed image at a particular source sequence,
@@ -894,8 +894,8 @@ is the public authority/ownership handle; the generation number identifies
 one immutable content snapshot; the lease token identifies one consumer's
 right to use that snapshot. It also separates public XID invalidation from
 internal generation and physical-allocation reclamation. Exact request
-semantics, error precedence, generation exhaustion behavior, and whether
-screen claim release is explicit or only context destruction remain TBD.
+semantics, error precedence, generation exhaustion behavior, and the precise
+Xinerama/PanoramiX server mapping remain TBD.
 
 **Provisional per-Window authorization.** The approved atomic Context create
 operation establishes the exclusive per-logical-screen compositor claim.
