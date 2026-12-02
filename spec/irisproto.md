@@ -1133,14 +1133,16 @@ integrate a proven synchronization and dirty-reporting path for those
 writers. If neither is possible, that source path is unsupported. Pixmap
 references protect lifetime, not content against concurrent writes.
 
-**Candidate source-write exclusion strategy (not decided or wire-frozen).**
-Protection must attach to the backing Pixmap/storage object, not merely to
-its XID or one resource alias. Read-only aliases are compatible with IRIS;
-client paths that can obtain a writable handle or make the Pixmap a rendering
-target must either be excluded while IRIS is active or have a separately
-proven synchronization and dirty-reporting path.
+**Candidate direct-writer exclusion strategy (not decided or wire-frozen).**
+Protection and exposure tracking must attach to the backing Pixmap/storage
+object, not merely to its XID or one resource alias. The policy must
+distinguish server-mediated X drawing from direct-rendering handles. Ordinary
+core drawing and Render operations through a named Pixmap alias are executed
+by the server; where their Damage notifications and backend queue ordering
+are proven, they can remain supported as source updates. A blanket ban on
+every `DixWriteAccess` lookup would unnecessarily break these operations.
 
-The existing XACE resource-access hook is useful for enforcement, but its
+The existing XACE resource-access hook is useful for access control, but its
 timing matters. DIX calls `XaceHookResourceAccess()` before returning a
 resource lookup. The callback manager invokes every registered callback, and
 `AddCallback()` prepends new callbacks, so a later-registered IRIS callback
@@ -1149,72 +1151,66 @@ callback that records `DixWriteAccess` therefore records a write-capable
 attempt, not necessarily a granted access: a later callback may still deny
 it. A sticky attempt bit is safe but can reject a subscription unnecessarily.
 If exact granted-access accounting is required, prefer a narrow DIX
-post-XACE-success observer or a producer-specific notification after
-successful export/use. An enforcement callback must set a failure status
-without ever clearing a failure set by another callback.
+post-XACE-success observer or producer-specific notification after successful
+export/use. An enforcement callback must set a failure status without ever
+clearing a failure set by another callback.
 
-While a source is protected, the XACE/DIX policy could allow client reads but
-deny write access to client-visible Pixmap aliases. It must also cover cached
-resource wrappers. Render Pictures retain their underlying `pDrawable`;
-Render destination requests look up the Picture resource with
-`DixWriteAccess`. The access policy must inspect a destination Picture and
-deny it when its drawable is the protected source Pixmap. A Picture targeting
-the Window itself remains allowed: that is ordinary server-mediated Window
-rendering and is covered by the Window Damage path. Core drawing requests
-targeting a named Pixmap alias are checked against the Pixmap resource and
-can be denied in the same way.
-
-The GLX path needs a role-aware check rather than a blanket ban on GLX
-Pixmaps. `DoCreateGLXPixmap()` looks up the source Pixmap with
-`DixAddAccess`, but creating a GLXPixmap does not prove that it will be used
-for writing: GLX texture-from-pixmap can be read-only. The GLX MakeCurrent
-path resolves draw and read drawables separately through
-`__glXGetDrawable()`; a narrow check at the draw-role call site can mark a
-Pixmap as potentially writable when it becomes a GLX draw target, and reject
-that use while the Pixmap is protected. Read-only use as a GLX texture source
-can remain available. If a GLX context had already made the source Pixmap its
-draw target before subscription, the sticky exposure must survive context and
-XID destruction so subscription fails or remains unsupported until the
-storage object is retired.
-
-The direct producer paths found so far are:
+The direct producer paths found so far require producer-specific handling:
 - DRI3 `BufferFromPixmap` looks up the Pixmap with `DixWriteAccess` before
   exporting the storage FD. The client can retain that FD beyond XID
-  destruction, so a source with a prior successful export cannot safely be
-  made immutable merely by invalidating the XID.
+  destruction. Record a sticky exposure when the export succeeds and reject
+  new exports while the Pixmap is an active IRIS source.
 - DRI2 `GetBuffers` looks up a drawable with
   `DixReadAccess | DixWriteAccess`. For Pixmap drawables its reply can expose
   the real `FrontLeft` buffer; for Window drawables it deliberately omits
-  that buffer.
-- GLX's DRI2 loader calls `DRI2GetBuffers()` directly. It also suppresses
+  that buffer. Record exposure only when the returned buffers include
+  `FrontLeft` for a Pixmap drawable, and reject that exposure while protected.
+  Do not block unrelated server-side `DRI2CopyRegion` operations merely
+  because they also write to a drawable.
+- GLX's DRI2 loader calls `DRI2GetBuffers()` directly. It suppresses
   `FrontLeft` for Window drawables, but not for Pixmap drawables. A GLX
-  Pixmap used as a draw target can therefore expose the same backing storage
-  to a direct renderer even though the ordinary redirected-Window GLX path
-  does not expose the Window's backing Pixmap.
+  Pixmap used as a draw target can therefore expose the backing storage to a
+  direct renderer. `DoCreateGLXPixmap()` uses `DixAddAccess`, but creation
+  alone is not write exposure because GLX texture-from-pixmap can be
+  read-only. The GLX MakeCurrent path resolves draw and read drawables
+  separately through `__glXGetDrawable()`; a narrow check at the draw-role
+  call site should mark the Pixmap as potentially writable and reject that
+  use while protected. Read-only GLX texture-source use can remain available.
+  A prior GLX draw-target use must leave sticky exposure state even after
+  context and XID destruction.
+
+Render Pictures retain their underlying `pDrawable`, but Render destination
+operations are server-mediated: they look up the destination Picture with
+`DixWriteAccess`, then execute the Render operation through the server.
+The Damage layer wraps Composite/Glyphs, while unwrapped Render primitives
+must use the explicit fb/EXA damage paths described below. They need not be
+treated as direct exports, but must be included in the Damage/queue audit.
+The same applies to core GC drawing and server-side DRI2 copies into a named
+Pixmap alias. Any driver-private path that bypasses these wrappers is
+unsupported until it provides equivalent dirty reporting and synchronization.
 
 The Single Composite naming path explicitly calls
 `XaceHookResourceAccess(..., DixCreateAccess)` before adding its
 `X11_RESTYPE_PIXMAP` alias. The PanoramiX path is different: it creates
 per-screen `X11_RESTYPE_PIXMAP` resources with `AddResource()` and then
 adds an outer `XRT_PIXMAP` resource containing a `PanoramiXRes`; it does not
-call the Single helper's XACE create hook. Protection must therefore be
-associated with each underlying Pixmap pointer and must cover the per-screen
-resource lookups performed by PanoramiX request handlers, not just the outer
-logical XID. No PanoramiX-aware DRI2/DRI3 direct-buffer path was found; do not
-assume the outer `XRT_PIXMAP` wrapper is an ordinary Pixmap drawable.
+call the Single helper's XACE create hook. Protection/exposure tracking must
+therefore be associated with each underlying Pixmap pointer and cover the
+per-screen resource lookups performed by PanoramiX request handlers, not just
+the outer logical XID. No PanoramiX-aware DRI2/DRI3 direct-buffer path was
+found; do not assume the outer `XRT_PIXMAP` wrapper is an ordinary Pixmap
+drawable.
 
 A pre-existing alias used only for reads need not by itself block
-subscription. While the Surface is active, new read-only aliases may still
-be created, but writable Pixmap lookups, Render destinations targeting the
-source Pixmap, and GLX draw-target use must be excluded. On backing-Pixmap
-replacement, the new source must be protected before it becomes active; if it
-has already been exposed through a writable path, publication must remain
-suspended or subscription must fail. The old Pixmap must remain protected
-until all in-flight source reads complete. Unsubscribe or Context destruction
-may release protection only after those reads are quiescent. This candidate
-still needs a complete audit of other cached Pixmap consumers, vendor GLX/DDX
-paths, callback ordering, and compatibility effects. It is not an approved
-implementation decision.
+subscription. Subscription must fail or remain unsupported if a direct
+writable FD/buffer export or GLX draw-target use already escaped. While the
+Surface is active, reject new direct-writable exports/targets; continue to
+allow server-mediated writes only on backends whose Damage and queue-ordering
+contracts are proven. On backing-Pixmap replacement, apply the same checks to
+the new source before publication. The old Pixmap must remain tracked until
+all in-flight source reads complete. This candidate still needs a complete
+audit of other direct exporters, cached GLX/vendor resources, and DDX-specific
+writers. It is not an approved implementation decision.
 
 The standard redirected-Window rendering paths are more constrained than
 the named-Pixmap alias path above. The DRI2 protocol reply deliberately omits
@@ -1292,14 +1288,17 @@ must be classified by whether they report actual source writes or only
 conservative/geometry damage. IRIS itself should use the explicit
 Append/ProcessPending pair for new manual writer hooks.
 
-The in-tree manual Append/ProcessPending paths include software fb Composite,
-EXA CompositeRects, glamor CompositeRects, modesetting dirty-pixmap copies,
-and the modesetting DRI2 front-buffer damage notification. The modesetting
+The in-tree manual Append/ProcessPending paths include software fb
+trapezoids/triangles, EXA Render primitives and CompositeRects, glamor
+CompositeRects, DRI2 PRIME copy damage, modesetting dirty-pixmap copies, and
+the modesetting DRI2 front-buffer damage notification. The modesetting
 dirty-pixmap path appends before the copy and processes after
 `PixmapSyncDirtyHelper()`; its GL path performs the required glamor finish
 before notifying the secondary screen. The software fb path is synchronous.
-These examples establish useful contracts, not exhaustive coverage of every
-DDX or vendor acceleration path.
+The Damage layer also wraps ordinary GC operations and Render Composite/Glyphs;
+the explicit fb/EXA paths are important for Render primitives that are not
+covered by those wrappers. These examples establish useful contracts, not
+exhaustive coverage of every DDX or vendor acceleration path.
 
 Routine whole-context `glFinish()`
 must not be the default; whether a deliberately synchronous fallback is
