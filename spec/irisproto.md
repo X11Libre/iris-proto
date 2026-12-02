@@ -1718,6 +1718,31 @@ provider must defer the snapshot until the writer submission boundary is
 reached and establish a two-sided dependency across the secondary/primary
 queues, or mark that Window's Surface path unsupported.
 
+The current modesetting/GLAMOR call chain makes the distinction concrete.
+`ms_dri2_copy_region2()` queues the GC CopyArea operation and explicitly
+defers batch submission. The generic DRI2 path reports Damage immediately
+after the DDX callback returns. During the subsequent server block-handler
+phase, modesetting's `msBlockHandler()` invokes the previously installed
+BlockHandler first; with GLAMOR active, that is GLAMOR's
+`_glamor_block_handler()`, which calls `glamor_flush()`. Thus the normal
+GLAMOR path eventually submits the queued work, but the Damage callback is
+not that submission point and IRIS has no per-copy completion notification
+at that point.
+
+`glamor_egl_flush_fence_fd(screen)` is a possible producer-side building
+block: it makes that screen's GL context current, creates an EGL native-fence
+sync, calls `glFlush()`, and duplicates the native fence FD. The resulting
+`sync_file` can represent preceding commands in that GL context. It does
+not by itself make a primary-screen snapshot wait for work submitted on the
+secondary screen. The current Xserver tree exposes no corresponding generic
+IRIS EGL native-fence import/wait path. A usable DRI2 PRIME implementation
+would therefore need a provider/DDX integration point after the secondary
+writer's GL flush, plus a proven import/wait or other two-sided dependency
+on the primary snapshot queue. Merely moving snapshot scheduling to an
+arbitrary Damage callback or server BlockHandler is insufficient unless
+that exact cross-screen ordering is established. If the provider cannot
+supply both sides, the affected Surface path remains unsupported.
+
 The storage-identity requirement in §3.2.7 also applies to shared Pixmap
 backings. In particular, Xserver has `PixmapShareToSecondary()` and
 `SetSharedPixmapBacking()` paths in which distinct Pixmap objects can refer
