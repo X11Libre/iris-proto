@@ -1282,6 +1282,13 @@ region with `DamageEmpty()` before returning, or later updates may not
 schedule work. This boundary proposal still depends on completing the DDX
 queue-ordering and dirty-reporting audit.
 
+The IRIS Damage object should be registered as non-internal
+(`isInternal = FALSE`) so software cursor drawing bracketed by
+`DamageDrawInternal()` is excluded from Window source content. The only
+in-tree `DamageDrawInternal()` use is the miSprite software cursor path.
+Hardware cursor planes are outside the Window backing Pixmap and are not
+source pixels.
+
 The Damage stream is conservative rather than an exact record of source
 sample changes. A Window-level listener can receive child-window damage;
 Composite also reports border-clip/repaint and some CopyWindow geometry
