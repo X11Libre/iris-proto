@@ -442,18 +442,46 @@ untagged under IRIS. Alpha association, if later exposed, is separate from
 both reusable resources and belongs to the image-storage association or a
 future image-view object.
 
-**Current Xserver implementation constraint:** the DIX scanline-padding
-lookup in
-[dix/dispatch.c](https://github.com/X11Libre/xserver/blob/366434b94001037a44f598a2fe084e2be297d524/dix/dispatch.c)
-currently has bits-per-pixel mappings only for 1, 4, 8, 16, 24, and 32 bits.
+**Current Xserver implementation constraint:** the current server does not
+provide a general path for Pixmaps with more than 32 bits per pixel. In
+[dix/dispatch.c](https://github.com/X11Libre/xserver/blob/366434b94001037a44f598a2fe084e2be297d524/dix/dispatch.c),
+the scanline-padding lookup indexes a 33-entry table directly by bits per
+pixel; its defined mappings cover only 1, 4, 8, 16, 24, and 32 bpp. The
+resulting `PixmapWidthPaddingInfo` is separately indexed by drawable depth.
 The common XFree86 setup in
 [xf86Init.c](https://github.com/X11Libre/xserver/blob/366434b94001037a44f598a2fe084e2be297d524/hw/xfree86/common/xf86Init.c)
-advertises the usual depth-24 and depth-32 formats at 32 bits per pixel.
+advertises the usual depth-24 and depth-32 formats at 32 bpp.
+
+Adding 48- or 64-bpp entries to that lookup would therefore be insufficient.
+Depth and bits per pixel are distinct: increasing storage bpp while retaining
+a core depth of at most 32 does not make the additional component bits part
+of the core X11 pixel value or its 32-bit GC plane mask. The fb software
+implementation uses 32-bit `FbBits` (`CARD32`), so its generic pixel/ROP
+operations are not a 48- or 64-bit component pipeline either.
+
+The accelerated path has separate format constraints. glamor selects a
+`formats[33]` entry by Pixmap depth and currently configures conventional
+integer formats through 30/32-bit depths; its transfer path uses the
+corresponding Pixman format. Its DMA-BUF import maps DRM format from depth
+rather than the supplied bpp. DRI3 carries bpp in its import interface, but
+the current
+[`drm_format_for_depth()`](https://github.com/X11Libre/xserver/blob/366434b94001037a44f598a2fe084e2be297d524/Xext/dri3/dri3.c)
+mapping accepts only 16, 24, 30, and 32 bpp. Present itself checks Pixmap and
+Window depth equality, not whether the DDX can interpret or scan out the
+Pixmap's storage.
+
 Consequently, RGB binary16 (48 bits per pixel) and RGBA binary16 (64 bits
-per pixel) cannot be enabled merely by adding an IRIS Pixel Format resource.
-They require corresponding Xserver core scanline/image support and DDX support
-for the larger pixel storage. This is a current implementation limitation,
-not a permanent restriction on the IRIS model.
+per pixel) cannot be enabled merely by adding an IRIS Pixel Format resource
+or by advertising a larger bpp for an ordinary core Pixmap. A viable
+implementation needs an explicit end-to-end storage contract across DIX,
+core image and GC operations (including defined behavior for operations that
+cannot preserve all component bits), the fb fallback, glamor/Pixman, DRI3
+format negotiation and import/export, and the DDX/KMS scanout path. It may
+require an IRIS-aware image/buffer path rather than treating FP16 as just
+another conventional core Pixmap format. This is a current Xserver
+implementation constraint, not a permanent restriction on the IRIS color
+model; the protocol must not assume a particular solution before that path
+is designed.
 
 ### 3.3. Output Color Capabilities
 
