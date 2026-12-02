@@ -124,34 +124,85 @@ The design separates three layers that must not be conflated:
 
 #### 3.2.1. Color Encoding Model
 
-The initial general model is RGB-oriented. An RGB Image Description is
-proposed to contain the following logical information:
+The initial general model is RGB-oriented. A complete RGB Image Description
+has three independent semantic components:
 
-1. **RGB colorimetry:** either a well-known, predefined color-space
-   identifier with fully specified semantics, or explicitly supplied red,
-   green, and blue primary chromaticities plus a white-point chromaticity.
-   The parameterized form should use a single explicitly named chromaticity
-   coordinate system (the CIE 1931 xy chromaticity diagram is the current
-   candidate) and a defined reference observer. The values must be sufficient
-   to derive the RGB-to-XYZ relationship without relying on server defaults.
-   The protocol must define precision, valid ranges, and treatment of
-   degenerate or non-physical primary sets.
+1. **RGB colorimetry:** either a well-known predefined color-space identifier
+   with fully specified semantics, or explicitly supplied red, green, and
+   blue primary chromaticities plus a white-point chromaticity. The
+   parameterized form uses one explicitly named chromaticity coordinate
+   system (CIE 1931 xy is the candidate) and a defined reference observer.
+   These values must be sufficient to derive the RGB-to-XYZ relationship
+   without server defaults. The protocol must define precision, valid ranges,
+   and treatment of degenerate or non-physical primary sets. Chromaticity
+   defines color, not absolute luminance; the derived matrix uses a defined
+   normalization for its white point, while the transfer-function luminance
+   domain supplies the signal's light scale where one exists.
 2. **Transfer characteristics:** a well-known transfer-function identifier
-   or a parameterized transfer function from a precisely specified family.
-   The description must identify the decoding semantics that map encoded
-   component values into the declared light domain. Where an external standard
-   distinguishes an OETF, EOTF, or OOTF, the specification must say which
-   function is represented and how any remaining display/viewing-dependent
-   stage is handled; the terms must not be used interchangeably. The function
-   applies to the encoded color components, not to alpha. Identifiers must
-   refer to defined mathematical behavior and, where applicable, a named
-   external standard revision; names such as "gamma" or "HDR" alone are not
-   sufficient.
-3. **Component code range:** where required, the mapping from stored component
-   code values to the normalized input domain of the transfer function. This
-   is distinct from the pixmap's bit depth and packing. The protocol must
-   distinguish full-range and any supported restricted-range encodings, and
-   define the behavior for values outside the nominal range.
+   or a parameterized function from a precisely specified family. Its
+   definition includes the exact decoding operation, applicable standard
+   and revision, required parameters, and the light domain of its output.
+   It applies to encoded color components, not alpha. Where an external
+   standard distinguishes an OETF, inverse OETF, EOTF, or OOTF, the
+   description must identify exactly which operation it represents. Names
+   such as "gamma" or "HDR" alone are insufficient.
+3. **Component code range:** an explicit definition of how stored component
+   code values map to the transfer function's input domain. This is distinct
+   from pixmap bit depth, channel layout, and packing. The protocol must
+   define full-range and any supported restricted-range encodings, including
+   treatment of values outside the nominal range. A server must not infer
+   the range from a display or implementation default.
+
+These three components describe different aspects of the source encoding:
+colorimetry defines the relationship between RGB components and tristimulus
+values; the transfer function defines how encoded component values are
+decoded and what light domain results; and the code range defines how stored
+values enter that decoding function. They must not be conflated or inferred
+from pixmap storage layout.
+
+The transfer-function output domain must be explicit:
+
+- **Relative-light:** decoding produces linear component values on a
+  normalized scale relative to the encoding's reference white. sRGB is an
+  example. The reference white's chromaticity is part of colorimetry, but
+  its mapping to a physical display luminance is a rendering decision.
+  An Image Description must not imply that sRGB white has one universal
+  luminance in cd/m².
+- **Absolute display-referred:** SMPTE ST 2084 (PQ) defines an EOTF whose
+  decoded values represent absolute display luminance in cd/m². Its defined
+  signal range represents luminance from 0 to 10,000 cd/m². The PQ transfer
+  function supplies this absolute scale; no additional reference-white
+  multiplier is applied. RGB primaries and white point remain separate
+  colorimetry parameters.
+- **Scene-referred:** for the ITU-R BT.2100 HLG system, the inverse OETF maps
+  the non-linear signal to relative scene-linear component values. This is
+  the source-decoding operation described by an Image Description; it does
+  not by itself specify display luminance. The subsequent OOTF maps
+  scene-linear light to display-linear light and depends on display and
+  viewing conditions. In the BT.2100 reference model these include nominal
+  display peak luminance and system gamma. They are not intrinsic
+  properties of the source Pixmap and must not be stored as per-image HLG
+  decoding parameters.
+
+The compositor or other rendering stage applies the appropriate display
+rendering policy using the relevant output and viewing context. An HLG Image
+Description identifies the HLG inverse-OETF source-decoding semantics; it
+does not prescribe a display OOTF or its system gamma. IRIS must not invent
+defaults for that later stage. Any future protocol control over rendering
+intent or OOTF parameters must be designed separately from Image Description.
+
+The light domain is part of the transfer-function definition, not an
+independent generic scale that clients or servers may multiply onto any
+decoded result. In particular, relative-light, absolute display-referred,
+and scene-referred values are not interchangeable. The protocol must not
+infer a source luminance scale from the target output's white level or peak
+luminance, nor infer output rendering parameters from the source encoding.
+
+A source Image Description must not acquire mastering-display or content-light
+metadata as a substitute for these semantics; metadata for the final composed
+frame belongs to Frame Metadata. Output Color Capabilities describe the
+output's supported and active state, but do not change the source meaning of
+an Image Description.
 
 The model must be able to represent common SDR RGB encodings as well as HDR
 encodings. Candidate transfer characteristics include linear light, sRGB,
@@ -160,83 +211,6 @@ Hybrid Log-Gamma (HLG). This list is a design checklist, not an assigned
 wire enum or a commitment that all candidates are required in the first
 profile. The exact definitions, parameterization, and interoperability
 requirements remain to be specified.
-
-The decoding model must distinguish the encoded signal from the light
-domain produced by decoding it. Component code-range normalization is applied
-before transfer decoding. The decoded linear RGB values are then interpreted
-using the RGB colorimetry to derive tristimulus values. The transfer function
-and the RGB primaries/white point therefore describe different parts of the
-encoding and must not be conflated.
-
-Transfer characteristics also differ in their luminance domain and in
-which stage of the image pipeline they describe:
-
-- **Absolute display-referred (PQ):** SMPTE ST 2084 defines an EOTF whose
-  decoded values represent absolute display luminance in cd/m². The defined
-  signal range represents luminance from 0 to 10,000 cd/m². The PQ transfer
-  function therefore supplies its own absolute scale; no additional
-  reference-white scale is applied. RGB primaries and white point remain
-  separate colorimetry parameters.
-- **Relative display-referred or relative-light encodings (for example,
-  sRGB):** decoding produces linear component values relative to the
-  encoding's reference white. That reference is a normalized scale, not a
-  fixed luminance in cd/m². The Image Description must not imply that sRGB
-  white has one universal physical luminance. Mapping the relative reference
-  white to the target display's white level is a rendering decision. If a
-  source format explicitly defines an absolute luminance scale in addition
-  to its relative encoding, that scale must be represented separately and
-  unambiguously; it must not be confused with the RGB white-point
-  chromaticity or the target display white level.
-- **Scene-referred (HLG):** for the ITU-R BT.2100 HLG system, the inverse
-  OETF maps the non-linear signal to relative scene-linear component values.
-  This is the source-decoding operation described by an Image Description.
-  It does not by itself specify display luminance. The subsequent OOTF maps
-  scene-linear light to display-linear light and depends on display and
-  viewing conditions. In the BT.2100 reference model these include nominal
-  display peak luminance, system gamma, and black-level handling. They are
-  not intrinsic properties of the source Pixmap and must not be stored as
-  per-image HLG decoding parameters.
-
-The protocol must identify the exact function represented by each transfer
-characteristic, including the applicable standard and revision. An OETF,
-inverse OETF, EOTF, and OOTF are not interchangeable. In particular, an HLG
-Image Description identifies the HLG inverse-OETF source decoding semantics;
-it does not prescribe a display OOTF or its system gamma. The compositor or
-other rendering stage applies the appropriate display rendering policy using
-the relevant output and viewing context. IRIS must not invent defaults for
-that stage, but the initial Image Description model does not expose
-per-Pixmap controls for it.
-
-A source Image Description must not acquire mastering-display or content-light
-metadata as a substitute for these semantics; metadata for the final composed
-frame belongs to Frame Metadata. Output Color Capabilities describe the
-output's supported and active state, but they do not turn display-dependent
-HLG rendering parameters into source-image properties. Any future protocol
-control over rendering intent or OOTF parameters must be designed separately
-from Image Description.
-
-The reference white used by a relative transfer function is a luminance
-normalization concept and is distinct from the white-point chromaticity in
-RGB colorimetry. Likewise, a source's absolute luminance scale, when one is
-defined, is distinct from the target output's white level and peak luminance.
-The protocol must keep these concepts separate and must not infer one from
-the other.
-
-A predefined color-space identifier is a shorthand for a complete, stable
-set of colorimetry, transfer, and source-luminance semantics. It must not
-silently change meaning between protocol revisions. A parameterized
-description must carry all values required by its declared source model; it
-must not rely on the server's current monitor, desktop profile, or
-implementation defaults. The exact parameter representations, supported
-domains, and validation limits remain to be specified.
-A predefined color-space identifier is a shorthand for a complete, stable
-set of colorimetry, transfer, and luminance-reference semantics. It must not
-silently change meaning between protocol revisions. A parameterized
-description must carry all values required by its declared model; it must not
-rely on the server's current monitor, desktop profile, or implementation
-defaults. The exact parameter representations, supported domains, and
-validation limits remain to be specified.
-
 #### 3.2.2. Alpha and Storage Separation
 
 An Image Description defines color-channel interpretation, not pixel storage
@@ -298,10 +272,9 @@ belongs to the separate, one-shot Frame Metadata association.
 
 Topics still to resolve include the exact description variants,
 predefined-space and transfer-function registries, transfer-function
-parameterization, numeric precision, code-range semantics, source-luminance
-scale representation, alpha association, cross-client resource sharing, and
-the exact request encodings and error definitions for Pixmap association
-operations.
+parameterization, numeric precision, code-range semantics, alpha association,
+cross-client resource sharing, and the exact request encodings and error
+definitions for Pixmap association operations.
 
 
 #### 3.2.4. Description Variants
@@ -310,14 +283,16 @@ The initial protocol model should distinguish complete predefined encodings
 from explicitly parameterized RGB encodings:
 
 - A **predefined encoding** refers to one registered definition whose
-  colorimetry, transfer characteristics, code range, and luminance semantics
-  are fixed together. A client cannot override individual parts of a
-  predefined entry. Registry identifiers must retain their meaning across
-  compatible protocol revisions.
+  colorimetry, transfer characteristics (including their light domain), and
+  component code range are fixed together. A client cannot override
+  individual parts of a predefined entry. Registry identifiers must retain
+  their meaning across compatible protocol revisions.
 - A **parameterized RGB encoding** supplies the complete set of values
-  required by Section 3.2.1, including its colorimetry, transfer semantics,
-  component code range, and any source-luminance scale defined by that
-  encoding. Storage layout and alpha association remain separate, as
+  required by Section 3.2.1: RGB colorimetry, a fully identified transfer
+  function with all required parameters and an explicit light domain, and a
+  component code range. No separate generic luminance multiplier is implied;
+  any scale intrinsic to a transfer function is part of that function's
+  definition. Storage layout and alpha association remain separate, as
   described in Section 3.2.2. Omitting a required encoding value must be an
   error; the server must not fill it from the current output, desktop profile,
   or implementation-specific defaults.
