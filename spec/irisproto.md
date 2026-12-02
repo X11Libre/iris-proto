@@ -1133,31 +1133,38 @@ integrate a proven synchronization and dirty-reporting path for those
 writers. If neither is possible, that source path is unsupported. Pixmap
 references protect lifetime, not content against concurrent writes.
 
-**Candidate enforcement strategy (not decided or wire-frozen).** The server
-could maintain per-Pixmap exposure state for the lifetime of each backing
-storage object. Every successful external naming/export path would set a
-sticky "ever exposed" indication that is not cleared when a Pixmap XID or
-resource alias is destroyed, because a client may retain an already exported
-FD or driver handle. Subscription would fail atomically if the current
-backing Pixmap had already been exposed. On successful subscription, the
-server would mark that Pixmap as an IRIS source and enforce read-only access
-for client-visible aliases: allow reads, deny resource accesses containing
-`DixWriteAccess`. The existing XACE resource-access callback mechanism or a
-narrower internal DIX access hook are candidates for enforcing this without
-changing the public ABI. This would also deny DRI3 BufferFromPixmap and DRI2
-GetBuffers paths that request write access, while preserving read-only
-CompositeNameWindowPixmap consumers.
+**Candidate enforcement strategy (not decided or wire-frozen).** The
+server could mark each Pixmap exposed through CompositeNameWindowPixmap and
+track whether any client has ever received write-capable access to that
+storage. The sticky "ever write-accessed" indication must survive destruction
+of the Pixmap XID/resource alias, because a client may retain an already
+exported FD or driver handle. Subscription would fail atomically if the
+current backing Pixmap had previously received client write-capable access.
+A pre-existing alias used only for reads need not by itself block
+subscription: after subscription, all client-visible aliases would become
+read-only.
+
+On successful subscription, the server would mark that Pixmap as an IRIS
+source and enforce read-only access for client-visible aliases: allow reads,
+deny resource accesses containing `DixWriteAccess`. The existing XACE
+resource-access callback mechanism or a narrower internal DIX access hook
+are candidates for enforcing this without changing the public ABI. The
+callback can set the sticky write-access indication before subscription and
+deny such access while the Pixmap is protected. This would block DRI3
+BufferFromPixmap and DRI2 GetBuffers paths that request write access, while
+preserving read-only CompositeNameWindowPixmap consumers.
 
 New aliases created while the Surface is active would remain read-only. On
 backing-Pixmap replacement, the new source must be protected before it becomes
-the active Surface source; if that Pixmap was previously exposed, publication
-must remain suspended or subscription must fail until a clean source exists.
-The old Pixmap must remain protected until all in-flight source reads complete.
-Unsubscribe or Context destruction may release protection only after those
-reads are quiescent. This candidate still needs a complete audit of every
-Pixmap alias/export path, XACE callback ordering, DDX behavior, and the
-compatibility impact on existing Composite consumers. It is not yet an
-approved implementation decision.
+the active Surface source; if that Pixmap had previously received
+write-capable access, publication must remain suspended or subscription must
+fail until a clean source exists. The old Pixmap must remain protected until
+all in-flight source reads complete. Unsubscribe or Context destruction may
+release protection only after those reads are quiescent. This candidate still
+needs a complete audit of every Pixmap alias/export path (including both
+Single and PanoramiX Composite naming paths), XACE callback ordering, DDX
+behavior, and the compatibility impact on existing Composite consumers. It
+is not yet an approved implementation decision.
 
 Routine whole-context `glFinish()`
 must not be the default; whether a deliberately synchronous fallback is
