@@ -263,15 +263,29 @@ it does not describe floating-point component encodings such as FP16.
 
 Consequently, neither a core Visual nor a Render PictFormat is a universal
 pixel-interpretation mechanism. The protocol must allow an IRIS-defined
-format description or format resource for storage layouts that existing X11
-format identities cannot express, including potential floating-point RGB
-formats. Such a definition must be limited to the missing pixel-to-component
-mapping; it must not duplicate the Image Description's colorimetry,
-transfer characteristics, or code-range semantics. Whether this is an
-inline format descriptor, a reusable typed resource, or a reference to a
-future core/extension Visual representation remains TBD. Screen and depth
-compatibility, alpha handling, supported format classes, and lifetime rules
-must also be specified before request encoding is finalized.
+**Pixel Format** description or resource for component layouts that existing
+X11 format identities cannot express, including potential floating-point RGB
+formats. This is a separate layer from both the Pixmap's storage layout and
+the Image Description:
+
+- The Pixmap's X11 storage layout continues to determine drawable depth,
+  bits per pixel, scanline padding, and the server's storage organization.
+- The Pixel Format determines how bits within each pixel yield logical
+  components, including component positions and numeric representation
+  (for example, normalized integer or IEEE 754 binary16), and whether an
+  alpha component is present.
+- The Image Description determines the colorimetry, transfer characteristics,
+  and component code-range semantics of the resulting color components.
+
+A Pixel Format definition must not duplicate the Image Description's
+colorimetry or transfer characteristics, nor replace X11's drawable and
+scanline storage rules. Existing Visual or PictFormat identities should be
+referenced when they fully express the required component mapping. Whether
+the IRIS Pixel Format is an inline descriptor, a reusable typed resource, or
+a reference to a future core/extension Visual representation remains TBD.
+Screen and depth compatibility, alpha handling, supported component types,
+and lifetime rules must also be specified before request encoding is
+finalized.
 
 The association is explicit and replaceable. A Pixmap without an association
 is untagged under IRIS; the server must not silently assign sRGB, the current
