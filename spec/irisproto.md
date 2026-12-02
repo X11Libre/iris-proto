@@ -244,11 +244,11 @@ silently infer a Visual from the root window, the default Visual, or the
 window to which a Pixmap may later be presented. Nor may it assume that all
 Visuals of a given depth have identical component masks.
 
-The Pixmap-to-Image-Description association therefore needs an explicit,
-well-defined **pixel interpretation** in addition to the color encoding.
-Pixel interpretation identifies how stored pixel values yield the color
-components to which the Image Description applies; it is not itself
-colorimetry or a transfer function. The target Window's Visual must not be
+The Pixmap's IRIS image association therefore needs an explicit,
+well-defined **Pixel Format** in addition to the Image Description. The
+Pixel Format identifies how stored pixel values yield the color components
+to which the Image Description applies; it is not itself colorimetry or a
+transfer function. The target Window's Visual must not be
 used implicitly: Present validates Pixmap/Window depth compatibility, not
 Visual identity, and a Pixmap can be presented to a same-depth Window with a
 different Visual.
@@ -293,7 +293,7 @@ A Pixel Format definition may either reference an existing X11 format
 identity that fully expresses the required component mapping (a supported
 core Visual or Render PictFormat), or provide an IRIS-defined component
 layout for formats those identities cannot express. The latter is required
-for formats such as floating-point RGB/ RGBA using IEEE 754 binary16
+for formats such as floating-point RGB or RGBA using IEEE 754 binary16
 components. A reference to a Visual or PictFormat remains subject to that
 identity's screen and depth constraints; an IRIS-defined layout must likewise
 be validated against the Pixmap's screen and depth when associated.
@@ -487,11 +487,14 @@ behavior remain TBD.
 
 ### 3.5. Separation of Color Semantics
 
-The three concepts have distinct subjects and lifetimes:
+The three high-level concepts have distinct subjects and lifetimes. Source
+image interpretation additionally requires a Pixel Format to map stored
+pixel values to the components described by an Image Description:
 
 | Concept | Describes | Identity / lifetime |
 | --- | --- | --- |
-| Image Description | Meaning of source image sample values | Reusable IRIS resource; proposed immutable semantics |
+| Pixel Format | Mapping from stored pixel values to logical components | Reusable immutable IRIS resource |
+| Image Description | Color meaning of the extracted source components | Reusable immutable IRIS resource |
 | Output Color Capabilities | Supported and currently active color behavior of a display output | Existing RandR Output XID; query snapshot |
 | Frame Metadata | Color metadata for one final composed output frame | One-shot association with one Present operation |
 
