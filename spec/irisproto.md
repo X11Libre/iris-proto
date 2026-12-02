@@ -989,6 +989,19 @@ a potentially expensive color transform in the middle of the drawing
 operation. Multiple damage reports received before a transform starts should
 be unioned/coalesced into one pending update.
 
+The initial listener should use a reporting level whose repeat-notification
+semantics are explicit. In particular, `DamageReportNonEmpty` calls its
+callback only when the accumulated Damage region transitions from empty to
+non-empty; it does not automatically re-arm after the callback. If this level
+is used for the IRIS dirty hint, the callback must record the dirty state and
+call `DamageEmpty()` before returning, so subsequent drawing operations can
+trigger another notification. Alternatively, use `DamageReportRawRegion`
+and manage the accumulation entirely in IRIS. Do not use
+`DamageReportNonEmpty` without clearing its accumulated region, or updates
+after the first notification can be silently coalesced forever and never
+schedule a new generation.
+
+
 The Damage notification is a dirty indication, not a GPU-completion fence and
 not proof that every possible writer has reported its changes. Before reading
 the source, the producer must establish ordering after all writes belonging
