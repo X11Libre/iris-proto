@@ -204,10 +204,11 @@ property of the final composed frame.
 The association is explicit and replaceable. A Pixmap without an association
 is untagged under IRIS; the server must not silently assign sRGB, the current
 output encoding, or another implementation default. Setting a new association
-replaces the previous one as one atomic server-side state change. A separate
-detach operation removes the association and returns the Pixmap to the
-untagged state. The protocol must define how clients can query the current
-association.
+replaces the previous one as one atomic server-side state change. If validation
+of the new association fails, the previous association remains unchanged. A
+separate detach operation removes the association and returns the Pixmap to
+the untagged state. A query operation reports the currently associated Image
+Description XID, or an explicit untagged result.
 
 The association is a property of the Pixmap resource, not of an individual
 window that happens to display it. If the same Pixmap is used in more than one
@@ -366,9 +367,10 @@ The current model contains one reusable IRIS resource class and two
 non-resource interfaces:
 
 - **Image Description resource:** allocated and owned using normal X11
-  resource rules. The resource is immutable after creation. Its identifier
-  may be referenced by image-bearing resources according to the eventual
-  association rules.
+  resource rules. The resource is immutable after creation. In the initial
+  profile, its identifier may be associated only with Pixmaps owned by the
+  same client. It cannot be destroyed while any Pixmap association references
+  it.
 - **Output query interface:** accepts a RandR Output XID and returns a
   snapshot. It does not allocate an IRIS output object or create a second
   output identity namespace.
@@ -383,9 +385,12 @@ an IRIS resource identifier. Output identity already exists in RandR, while
 frame metadata is inherently tied to a single presentation operation.
 
 The initial image-storage association is attached to a Pixmap and does not
-introduce a second IRIS resource for the association itself. The association
-holds an internal reference to its Image Description. The exact cross-client
-resource-sharing rules and access checks remain to be specified.
+introduce a second IRIS resource for the association itself. In the initial
+profile, the requesting client must own both the Pixmap and the Image
+Description. This avoids ambiguous lifetime and access behavior while the
+protocol's cross-client resource-sharing model is unspecified. The association
+holds an internal reference to its Image Description. The exact rules for
+future cross-client sharing remain to be specified.
 
 ## 4. Requests
 
@@ -408,12 +413,14 @@ not proposed; clients create a replacement description when semantics change.
 The proposed request set also includes operations to set, query, and detach
 the Image Description association on a Pixmap. Setting an association names
 both a Pixmap and an existing Image Description; it atomically replaces any
-previous association. Querying reports the currently associated Image
-Description, or reports that the Pixmap is untagged. Detaching removes the
-association. These operations are independent of Present and do not alter the
-Pixmap's storage format. Any alpha-association information remains distinct
-from the reusable color encoding and is not included in these operations in
-the initial model.
+previous association. If validation fails, the existing association remains
+unchanged. Querying reports the associated Image Description XID, or an
+explicit untagged result. Detaching removes the association and is harmless
+when the Pixmap is already untagged. In the initial profile, the requesting
+client must own both resources. These operations are independent of Present
+and do not alter the Pixmap's storage format. Any alpha-association
+information remains distinct from the reusable color encoding and is not
+included in these operations in the initial model.
 
 ### 4.3. Output Requests
 
@@ -492,17 +499,18 @@ association are not silently inherited from the Image Description.
 
 A Pixmap association holds an internal reference to its Image Description.
 Replacing or detaching the association releases the Pixmap's reference to the
-previous description; destroying the Pixmap releases its association. If the
-client-visible Image Description resource is destroyed, the resource ID
-becomes unavailable for new requests, but an existing Pixmap association
-continues to retain the immutable description until that association is
-replaced, detached, or the Pixmap is destroyed. This prevents a dangling
-reference while preserving normal client-visible resource destruction.
+previous description; destroying the Pixmap releases its association. An
+Image Description must not be destroyed while it is associated with one or
+more Pixmaps; an attempt to do so fails with a defined in-use error and leaves
+the resource and associations unchanged. The client must detach all
+associations before destroying the Image Description. On client disconnect,
+destruction of that client's Pixmaps releases their associations; queued
+operations may retain their own internal references until completion or
+cancellation.
 
-A client may set, query, or detach an association only when it has the
-required access to the Pixmap and Image Description under the eventual X11
-resource access rules. Cross-client sharing and the exact access checks remain
-to be specified.
+In the initial profile, a client may set, query, or detach an association
+only for Pixmaps and Image Descriptions it owns. Cross-client sharing and
+broader access checks remain future design work.
 
 ### 7.2. Output Queries
 
