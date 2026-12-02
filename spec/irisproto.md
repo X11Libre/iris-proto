@@ -587,6 +587,42 @@ from the Window's selected visual/IRIS semantics to the backing storage
 contract. The exact model remains open and must be designed before freezing
 the client-visible window model.
 
+The current Xserver implementation makes the distinction more specific.
+At the audited Xserver revision
+[`366434b94001037a44f598a2fe084e2be297d524`](https://github.com/X11Libre/xserver/commit/366434b94001037a44f598a2fe084e2be297d524):
+
+- `VisualRec` contains the Visual ID, class, `bitsPerRGBValue`, colormap
+  information, and RGB masks/offsets. It has no component numeric-type field
+  and no storage-bpp field. Its RGB masks/offsets describe the core integer
+  pixel-value model; they cannot describe three or four IEEE-754 binary16
+  components in a 48- or 64-bit pixel.
+- `dixCreateWindow()` selects the Window drawable's `bitsPerPixel` from the
+  parent when the depth is unchanged, and otherwise from the server-wide
+  depth format. The selected Visual does not select a different storage bpp.
+  `WindowOptRec` stores the Visual ID separately from the drawable depth/bpp.
+- There is one useful but narrower Visual hook in Render:
+  `PictureWindowFormat()` resolves a Window's Render format from its depth
+  and Visual. The current default-format builder derives bpp from depth and
+  constructs packed integer Pixman formats from the Visual masks/offsets;
+  its direct-format path supports only the existing packed component layouts.
+  This does not provide an FP16 Render format or change the backing Pixmap's
+  storage.
+- The generic `CreatePixmapProcPtr` receives screen, width, height, depth,
+  and usage hint, but no Window or Visual. Composite's `compNewPixmap()`
+  calls this hook with only the Window depth. A Visual-specific backing
+  format therefore requires an explicit IRIS-aware allocation/selection path;
+  it cannot emerge from the existing generic Pixmap callback.
+
+A new core Visual can still be useful as a Window-level discriminator for an
+IRIS-defined rendering profile, provided IRIS defines how that Visual is
+associated with the required Pixel Format and Image Description. It must not
+be treated as a self-describing FP16 storage format. The server must separately
+select and allocate compatible backing storage, provide a Render/compositor
+path that understands it, and define the behavior of legacy core drawing and
+image requests. This distinction preserves the option of a Visual-based
+client-facing model without assuming that core Visual masks or the existing
+Render format machinery can represent FP16.
+
 Consequently, RGB binary16 (48 bits per pixel) and RGBA binary16 (64 bits
 per pixel) cannot be enabled merely by adding an IRIS Pixel Format resource
 or by advertising a larger bpp for an ordinary core Pixmap. A viable
