@@ -1166,6 +1166,27 @@ Single and PanoramiX Composite naming paths), XACE callback ordering, DDX
 behavior, and the compatibility impact on existing Composite consumers. It
 is not yet an approved implementation decision.
 
+The standard redirected-Window rendering paths are more constrained than
+the named-Pixmap alias path above. DRI2's GetBuffers reply deliberately
+omits the real FrontLeft buffer for Window drawables, and `DRI2CanFlip()`
+rejects a Window whose current backing Pixmap differs from the root Pixmap;
+a manually redirected Window therefore does not use the ordinary DRI2
+front-buffer/flip path. DRI3 Present similarly rejects a flip when the
+Window's current Pixmap is neither the screen Pixmap nor Present's own flip
+Pixmap. These redirected-Window paths consequently copy client-rendered
+buffers into the Window backing Pixmap through server-side drawing operations
+(such as CopyArea), rather than handing the backing Pixmap directly to the
+client. This is consistent with the modesetting DRI2 copy path and Present's
+copy path.
+
+This narrows the known direct-writer concern: the Composite-named Pixmap
+alias remains the concrete route by which a client can obtain write-capable
+access to the backing storage. If that alias path is successfully made
+read-only, ordinary DRI2/Present rendering to the Window is server-mediated.
+For glamor, those server operations are expected to be ordered on glamor's
+screen context and reported through Damage; this still needs a complete audit
+of all DDX, non-glamor acceleration, video, and internal drawing paths.
+
 **Provisional source-revision boundary: private snapshot copy.** A Damage
 notification is a dirty signal, not a completion fence and not itself the
 source-revision boundary. Once a dirty update is scheduled, IRIS should copy
