@@ -370,8 +370,10 @@ non-resource interfaces:
 - **Image Description resource:** allocated and owned using normal X11
   resource rules. The resource is immutable after creation. In the initial
   profile, its identifier may be associated only with Pixmaps owned by the
-  same client. It cannot be destroyed while any Pixmap association references
-  it.
+  same client. Destroying the resource invalidates its XID and removes every
+  Pixmap association to it; already accepted operations may retain independent
+  internal references to the immutable object until they finish or are
+  cancelled.
 - **Output query interface:** accepts a RandR Output XID and returns a
   snapshot. It does not allocate an IRIS output object or create a second
   output identity namespace.
@@ -419,9 +421,11 @@ unchanged. Querying reports the associated Image Description XID, or an
 explicit untagged result. Detaching removes the association and is harmless
 when the Pixmap is already untagged. In the initial profile, the requesting
 client must own both resources. These operations are independent of Present
-and do not alter the Pixmap's storage format. Association requests are ordered
-with other requests on the same X11 connection; a later request that consumes
-the Pixmap observes the association state established by all earlier requests
+and do not alter the Pixmap's storage format. Destroying an Image Description
+also removes all Pixmap associations to it, so subsequent queries report
+those Pixmaps as untagged. Association requests and resource destruction are
+ordered with other requests on the same X11 connection; a later request that
+consumes the Pixmap observes the state established by all earlier requests
 from that connection. Each consuming operation snapshots the association
 when the server accepts that operation. Any alpha-association information
 remains distinct from the reusable color encoding and is not included in
@@ -477,8 +481,6 @@ Define extension-specific errors, use of core X11 errors, and validation rules.
 The specification must define behavior for at least:
 
 - unknown or invalid resource identifiers;
-- attempts to destroy an Image Description that is still associated with a
-  Pixmap;
 - invalid enum values and malformed descriptions;
 - unsupported capabilities or metadata;
 - invalid output identifiers;
@@ -498,22 +500,23 @@ The proposed lifetime rules follow the object model in Section 3.6.
 ### 7.1. Image Description Resources
 
 Image Descriptions are normal client-created X11 resources. Their color
-encoding is immutable after successful creation and they are destroyed
-explicitly or when their owning client disconnects. The specification must
-define whether cross-client references are permitted; the initial profile may
-restrict use to the creating client. Storage layout and per-image alpha
-association are not silently inherited from the Image Description.
+encoding is immutable after successful creation and their XIDs are destroyed
+explicitly or when their owning client disconnects. Invalidating the XID and
+releasing the underlying object are separate operations: destroying an Image
+Description immediately makes its XID unavailable for subsequent requests
+and removes every Pixmap association to that description. A subsequent query
+of any such Pixmap therefore reports it as untagged. The server must not
+require clients to detach all associations before destroying the description.
 
-A Pixmap association holds an internal reference to its Image Description.
+Each Pixmap association holds an internal reference to its Image Description.
 Replacing or detaching the association releases the Pixmap's reference to the
-previous description; destroying the Pixmap releases its association. An
-Image Description must not be destroyed while it is associated with one or
-more Pixmaps; an attempt to do so fails with a defined in-use error and leaves
-the resource and associations unchanged. The client must detach all
-associations before destroying the Image Description. On client disconnect,
-destruction of that client's Pixmaps releases their associations; queued
-operations may retain their own internal references until completion or
-cancellation.
+previous description; destroying the Pixmap releases its association.
+Destroying an Image Description detaches all Pixmaps that refer to it and
+releases those association references. The object itself is freed only after
+all internal references have been released. Operations accepted before the
+destroy request retain their own references and may complete or be cancelled
+using the immutable description, even though its XID is no longer valid.
+They must not resolve the XID again during execution.
 
 In the initial profile, a client may set, query, or detach an association
 only for Pixmaps and Image Descriptions it owns. Cross-client sharing and
@@ -546,11 +549,13 @@ serial wraparound or reuse.
 When the server accepts an operation that reads a Pixmap, it snapshots the
 Pixmap's current Image Description association for that operation. The
 operation retains an internal reference to that immutable description until
-the operation completes or is cancelled. A later replacement or detach
-affects only operations accepted after that state change; it must not
-retroactively change the interpretation of work already accepted by the
-server. This rule applies to presentation operations as well as other
-server-side operations that consume Pixmap content.
+the operation completes or is cancelled. A later replacement, detach, or
+destruction of the Image Description XID affects only operations accepted
+after that state change; it must not retroactively change the interpretation
+of work already accepted by the server. Destroying the XID also detaches all
+Pixmap associations to the description, but does not revoke references held
+by already accepted operations. This rule applies to presentation operations
+as well as other server-side operations that consume Pixmap content.
 
 Frame Metadata has its own one-shot lifetime and is retained independently
 until its matching Present operation completes or is cancelled. Destroying a
