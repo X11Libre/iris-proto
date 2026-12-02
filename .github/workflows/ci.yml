@@ -32,4 +32,4 @@ jobs:
           test -n "$pc_file"
           PKG_CONFIG_PATH="$(dirname "$pc_file")" pkg-config --exists iris-proto
           test -f "$RUNNER_TEMP/iris-install/usr/local/include/X11/iris/iris.h"
-          test -f "$RUNNER_TEMP/iris-install/usr/local/share/doc/iris-proto/irisproto.txt"
+          test -f "$RUNNER_TEMP/iris-install/usr/local/share/doc/iris-proto/irisproto.md"
