@@ -246,15 +246,32 @@ The Pixmap-to-Image-Description association therefore needs an explicit,
 well-defined **pixel interpretation** in addition to the color encoding.
 Pixel interpretation identifies how stored pixel values yield the color
 components to which the Image Description applies; it is not itself
-colorimetry or a transfer function, and must reuse an existing X11 format
-identity where that identity fully describes the required component
-extraction. Candidate references include a core Visual for Visual-based RGB
-formats and an X Render PictFormat where a Render Picture's format semantics
-are applicable. A separate typed image-view object is another possible
-model if a bare Pixmap association cannot express the required relationship.
-The exact mechanism, supported format classes, depth compatibility, and
-interaction with Present remain TBD. No request encoding may be finalized
-until this ambiguity is resolved.
+colorimetry or a transfer function. The target Window's Visual must not be
+used implicitly: Present validates Pixmap/Window depth compatibility, not
+Visual identity, and a Pixmap can be presented to a same-depth Window with a
+different Visual.
+
+Where an existing X11 format identity fully describes component extraction,
+IRIS should reference it rather than duplicate it. A core Visual can describe
+the component bit fields of supported TrueColor formats. Other core Visual
+classes are not interchangeable with TrueColor: indexed and DirectColor
+interpretation may depend on colormap state, so they cannot be treated as
+fixed RGB bit-field layouts without additional semantics. An X Render
+PictFormat can describe its Render component layout, including alpha, but
+its direct format is still expressed as integer component widths and masks;
+it does not describe floating-point component encodings such as FP16.
+
+Consequently, neither a core Visual nor a Render PictFormat is a universal
+pixel-interpretation mechanism. The protocol must allow an IRIS-defined
+format description or format resource for storage layouts that existing X11
+format identities cannot express, including potential floating-point RGB
+formats. Such a definition must be limited to the missing pixel-to-component
+mapping; it must not duplicate the Image Description's colorimetry,
+transfer characteristics, or code-range semantics. Whether this is an
+inline format descriptor, a reusable typed resource, or a reference to a
+future core/extension Visual representation remains TBD. Screen and depth
+compatibility, alpha handling, supported format classes, and lifetime rules
+must also be specified before request encoding is finalized.
 
 The association is explicit and replaceable. A Pixmap without an association
 is untagged under IRIS; the server must not silently assign sRGB, the current
@@ -297,9 +314,10 @@ Topics still to resolve include the exact description variants,
 predefined-space and transfer-function registries, transfer-function
 parameterization, numeric precision, code-range semantics, alpha association,
 the pixel-interpretation binding required to map Pixmap storage to RGB
-components, supported Visual/Render format classes, cross-client resource
-sharing, and the exact request encodings and error definitions for Pixmap
-association operations.
+components, IRIS-defined formats for layouts not expressible by core Visuals
+or Render PictFormats, supported Visual/Render format classes, colormap-
+dependent format semantics, cross-client resource sharing, and the exact
+request encodings and error definitions for Pixmap association operations.
 
 
 #### 3.2.4. Description Variants
