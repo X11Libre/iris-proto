@@ -1776,6 +1776,28 @@ needs to be supported by both relevant drivers. DRI3's current
 `SetDRMDeviceInUse` handling also explicitly leaves device-specific
 multi-GPU modifier negotiation unfinished.
 
+The writer-to-snapshot dependency is only one half of the lifetime problem.
+After the DRI2 reply is sent, the client may submit more work. If that work
+can write the same shared storage while the primary snapshot is still
+reading it, a wait queued only on the primary context is insufficient: it
+does not order the client's or secondary screen's writer context after the
+snapshot. Correctness therefore also requires one of the following:
+- keep the DRI2 reply blocked until the primary snapshot has finished reading
+  the shared storage;
+- provide a reverse dependency that the subsequent writer actually waits on;
+- prove that the next writer uses different storage until the snapshot is
+  complete, and serialize any later copy back into the shared front storage.
+
+A per-screen pending-write batch drained by the pre-reply `FlushCallback`
+can amortize producer flush/fence export. A subsequent DRI2 copy to the same
+storage could then be held until the preceding snapshot's completion fence
+signals. This only covers writes that pass through that DRI2 path; direct
+front-buffer writes or other writer paths must be excluded unless they have
+an equivalent dependency. The ordinary back-buffer-to-front-buffer swap
+pattern may provide a distinct back buffer for the client's next rendering
+work, but this must be established for the actual DRI2 buffer lifecycle,
+not assumed from the request sequence.
+
 If the primary EGL driver cannot import/wait on the secondary fence, a
 CPU-side wait on the `sync_file` (or a synchronous `glamor_finish()`
 fallback on the producer) can preserve correctness but may stall the
