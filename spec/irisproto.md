@@ -555,18 +555,50 @@ page-flip path subsequently checks the imported GBM format and its support
 on the active CRTCs. This allows format-specific scanout decisions, but does
 not supply the missing image interpretation or rendering path.
 
+The non-flip Present path is another critical boundary. The generic
+`present_copy_region()` implementation creates a core GC and invokes
+`CopyArea` from the presented Pixmap to the target Window drawable. If the
+Window is Composite-redirected, that drawable resolves to the Composite
+backing Pixmap. This is a pixel-value copy, not a color-managed conversion:
+it does not consult the source Pixmap's IRIS association or transform its
+declared encoding. A depth-32 / bpp-64 source cannot safely use this path as
+an ordinary depth-32 source. Present's copy fallback must become IRIS-aware
+(or explicitly reject that source); silently allowing generic `CopyArea`
+would misinterpret the FP16 storage.
+
+Composite's current `compNewPixmap()` allocates the redirected backing
+Pixmap through `CreatePixmap()` using only the Window depth and the normal
+screen format. It then installs that Pixmap as the backing store for the
+Window. Consequently, even if Present gains an FP16-aware copy into this
+backing Pixmap, the standard Composite consumer still receives the normal
+screen format. Converting FP16 into an ordinary 8-bit-per-component backing
+store would discard HDR precision and extended-range values before the
+compositor can use them.
+
+The design must therefore define how a redirected Window exposes HDR content
+to a compositor without that loss. Candidates include an IRIS-aware
+Composite backing-Pixmap allocation path whose format is selected from
+Window/Visual semantics, or a separate compositor-facing IRIS image resource
+with explicit lifetime and damage/synchronization semantics. Merely adding
+a Pixel Format to an arbitrary client Pixmap does not establish this
+connection. A new Visual type alone would not change the current
+depth-indexed `CreatePixmap()` allocation; Xserver needs an explicit mapping
+from the Window's selected visual/IRIS semantics to the backing storage
+contract. The exact model remains open and must be designed before freezing
+the client-visible window model.
+
 Consequently, RGB binary16 (48 bits per pixel) and RGBA binary16 (64 bits
 per pixel) cannot be enabled merely by adding an IRIS Pixel Format resource
 or by advertising a larger bpp for an ordinary core Pixmap. A viable
 implementation needs an explicit end-to-end storage contract across DIX,
 core image and GC operations (including defined behavior for operations that
 cannot preserve all component bits), the fb fallback, glamor/Pixman, DRI3
-format negotiation and import/export, and the DDX/KMS scanout path. It may
-require an IRIS-aware image/buffer path rather than treating FP16 as just
-another conventional core Pixmap format. This is a current Xserver
-implementation constraint, not a permanent restriction on the IRIS color
-model; the protocol must not assume a particular solution before that path
-is designed.
+format negotiation and import/export, Present copy and flip paths, Composite
+redirection, and the DDX/KMS scanout path. It may require an IRIS-aware
+image/buffer path rather than treating FP16 as just another conventional
+core Pixmap format. This is a current Xserver implementation constraint,
+not a permanent restriction on the IRIS color model; the protocol must not
+assume a particular solution before that path is designed.
 
 ### 3.3. Output Color Capabilities
 
