@@ -1834,8 +1834,9 @@ the implementation must keep the DRI2 PRIME Surface path unsupported.
 
 The in-tree writer-path audit narrows the candidate's scope:
 
-- The only in-tree caller of `DRI2UpdatePrime()` is the generic DRI2
-  `dri2_copy_region()` path. The only in-tree caller of
+- The only in-tree caller of `DRI2UpdatePrime()` is modesetting's
+  `ms_dri2_copy_region2()`, reached through the generic DRI2
+  `dri2_copy_region()` callback dispatch. The only in-tree caller of
   `PixmapShareToSecondary()` for this relationship is
   `DRI2UpdatePrime()`; the other caller is RandR's independent
   `rrCreateSharedPixmap()` scanout-sharing path.
