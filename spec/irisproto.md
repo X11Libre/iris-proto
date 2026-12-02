@@ -897,15 +897,48 @@ internal generation and physical-allocation reclamation. Exact request
 semantics, error precedence, generation exhaustion behavior, and the precise
 Xinerama/PanoramiX server mapping remain TBD.
 
-**Provisional per-Window authorization.** The approved atomic Context create
-operation establishes the exclusive per-logical-screen compositor claim.
-Each subsequent per-Window subscription still needs a separate
-authorization check. The claiming client must also own Composite manual
-redirection for each subscribed Window. Automatic redirection, another client's manual redirect,
-and an unredirected Window do not establish authority. The
-`_NET_WM_CM_Sn` selection may help compositor discovery but is not server
-authorization. The exact Composite-private owner check, PanoramiX/Xinerama implementation
-mapping, and error mapping remain design work.
+**Provisional per-Window authorization and Composite lifecycle.** The
+approved atomic Context create operation establishes exclusive compositor
+ownership of one logical X screen. It does not by itself authorize access to
+every Window on that screen. The preferred v1 rule is that the Context owner
+must also be the client that currently owns Composite manual redirection for
+each subscribed Window. IRIS must not create or change Composite redirection
+as a side effect of subscription.
+
+The check must identify the owner of the actual per-Window
+`CompositeRedirectManual` registration. It must not infer ownership merely
+from the Window being redirected, from `CompWindowRec.update`, or from the
+presence of any Composite client record: automatic redirection and manual
+redirection have different authority semantics. A manual
+`CompositeRedirectSubwindows` request is also valid authority for each
+currently redirected child, because Composite creates per-child redirection
+registrations for the requesting client; newly added/reparented children
+receive corresponding registrations through Composite's subwindow lifecycle.
+The check therefore concerns the child's effective per-Window manual
+registration owner, regardless of whether it originated from
+`CompositeRedirectWindow` or `CompositeRedirectSubwindows`.
+
+The subscription is revoked when that manual registration is removed,
+including explicit unredirect, destruction of the owning Composite resource,
+client disconnect, or reparenting that removes the Window from the redirecting
+subwindow set. Window destruction also revokes the subscription. Revocation
+must stop new generation publication and acquisition immediately and discard
+unacquired generations. It must not invalidate an already acquired lease:
+the acquired generation retains its storage and metadata references until
+safe release or quarantine. Revocation must be ordered before Composite
+restores or replaces the Window's redirected backing Pixmap, so IRIS cannot
+continue sampling a source whose redirection ownership has ended. The cleanup
+path must be idempotent because Context destruction and Composite resource
+cleanup can occur in either order during client teardown.
+
+This likely requires a narrow internal Composite lifecycle/owner-query
+interface: one operation to verify the manual redirect owner for a Window,
+and a notification when that per-Window manual registration is removed.
+It must not expose Composite private structures as public ABI or add an
+IRIS dependency to generic Composite behavior. The exact helper/callback
+mechanism, PanoramiX/Xinerama implementation mapping, and error mapping
+remain design work. The `_NET_WM_CM_Sn` selection may help compositor
+discovery but is not server authorization.
 
 The initial buffer-production candidate is a full-window transform into a
 fresh private destination for each published generation. Damage/Present
