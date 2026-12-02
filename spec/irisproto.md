@@ -1021,6 +1021,8 @@ the associated frame as though it were correctly tagged.
 
 The proposed lifetime rules follow the object model in Section 3.6.
 
+### 7.1. Image Description Resources
+
 Image Descriptions are normal client-created X11 resources. Their color
 encoding is immutable after successful creation and their XIDs are destroyed
 explicitly or when their owning client disconnects. Invalidating the XID and
@@ -1051,6 +1053,8 @@ the reused XID or become associated with the new object.
 In the initial profile, a client may set, query, or detach an association
 only for Pixmaps, Image Descriptions, and Pixel Formats it owns. Cross-client
 sharing and broader access checks remain future design work.
+
+### 7.2. Pixel Format Resources
 
 Pixel Formats are normal client-created X11 resources. Their component
 mapping and numeric representation are immutable after successful creation.
@@ -1105,6 +1109,8 @@ the number and total size of pending associations per client.
 
 Once consumed, the association cannot be reused, including after Present
 serial wraparound or reuse.
+
+### 7.5. Queued Work
 
 When the server accepts an operation that reads a Pixmap, it snapshots the
 Pixmap's complete IRIS image association (Pixel Format and Image Description)
