@@ -455,9 +455,18 @@ advertises the usual depth-24 and depth-32 formats at 32 bpp.
 Adding 48- or 64-bpp entries to that lookup would therefore be insufficient.
 Depth and bits per pixel are distinct: increasing storage bpp while retaining
 a core depth of at most 32 does not make the additional component bits part
-of the core X11 pixel value or its 32-bit GC plane mask. The fb software
-implementation uses 32-bit `FbBits` (`CARD32`), so its generic pixel/ROP
-operations are not a 48- or 64-bit component pipeline either.
+of the core X11 pixel value or its 32-bit GC plane mask.
+
+There is an important per-Pixmap detail: `DrawableRec` contains a
+`bitsPerPixel` field, and DRI3 passes the requested bpp to the DDX import
+callback. DRI3's buffer-export reply also reports
+`pixmap->drawable.bitsPerPixel`. A DDX can therefore represent an imported
+Pixmap with a per-Pixmap storage bpp different from the normal format for its
+depth. This is not the same as changing the server's ordinary Pixmap format.
+The existing fb implementation reads this per-Pixmap field through
+`fbGetDrawable()`, but its `FbBits` storage unit is 32-bit `CARD32`;
+its generic pixel/ROP implementation is not a 48- or 64-bit component
+pipeline and cannot be used as a fallback for such a Pixmap.
 
 The accelerated path has separate format constraints. glamor selects a
 `formats[33]` entry by Pixmap depth and currently configures conventional
@@ -465,15 +474,15 @@ integer formats through 30/32-bit depths; its transfer path uses the
 corresponding Pixman format. Its DMA-BUF import maps DRM format from depth
 rather than the supplied bpp.
 
-DRI3's import requests already carry a bits-per-pixel field, and the DRI3
-screen callback receives both depth and bpp. This is an extension point, not
-general server support: the DDX callback must create and import the Pixmap.
-The current
+DRI3's import requests carry bits per pixel, and the DRI3 screen callback
+receives both depth and bpp. This is an extension point, not general server
+support: the DDX callback must create and import the Pixmap. The current
 [`drm_format_for_depth()`](https://github.com/X11Libre/xserver/blob/366434b94001037a44f598a2fe084e2be297d524/Xext/dri3/dri3.c)
 mapping accepts only 16, 24, 30, and 32 bpp. The current glamor DRI3 import
 callbacks create a normal Pixmap from depth and select the DRM FourCC from
-depth alone, ignoring the supplied bpp in that selection. The modifier query
-also uses the depth/bpp pair through the limited DRI3 mapping. Thus merely
+depth alone, ignoring the supplied bpp in that selection. They also leave
+the Pixmap's default `drawable.bitsPerPixel` unchanged. The modifier query
+uses the depth/bpp pair through the limited DRI3 mapping. Thus merely
 sending bpp=64 in a DRI3 request cannot import an FP16 buffer through the
 current glamor path.
 
@@ -505,7 +514,10 @@ also limited to the X11 pixel depth and cannot independently address all 64
 storage bits. A special FP16 Pixmap therefore cannot silently behave like an
 ordinary depth-32 drawable for all core image and GC operations. The initial
 implementation must either reject operations whose semantics cannot be
-preserved, or define explicit conversion/operation semantics for them.
+preserved, or define explicit conversion/operation semantics for them. How
+the server enforces that restriction across core drawing requests is an
+implementation question that must be resolved before claiming this path is
+complete.
 
 Present itself checks Pixmap and Window depth equality, not whether the DDX
 can interpret or scan out the Pixmap's storage. The modesetting driver's
