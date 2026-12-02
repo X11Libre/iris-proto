@@ -613,6 +613,18 @@ At the audited Xserver revision
   format therefore requires an explicit IRIS-aware allocation/selection path;
   it cannot emerge from the existing generic Pixmap callback.
 
+There is an additional Window-lifetime constraint. In the current Composite
+implementation, `compCreateWindow()` initially assigns an ordinary child
+Window the same backing Pixmap as its parent. A private per-Window backing
+Pixmap is allocated only when Composite redirection is activated. Therefore,
+a special Visual does not even imply that the Window has a separate Pixmap
+whose storage could be selected. An IRIS Window storage class would need to
+define how such a Window obtains an independent backing image (including
+whether IRIS forces an internal redirection), and how that image is eventually
+composed or presented to its parent/output. Merely teaching
+`compNewPixmap()` to allocate FP16 storage would cover redirected windows
+only; it would not cover the normal unredirected Window path.
+
 A new core Visual can still be useful as a Window-level discriminator for an
 IRIS-defined rendering profile, provided IRIS defines how that Visual is
 associated with the required Pixel Format and Image Description. It must not
