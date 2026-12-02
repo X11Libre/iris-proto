@@ -696,80 +696,89 @@ core Pixmap format. This is a current Xserver implementation constraint,
 not a permanent restriction on the IRIS color model; the protocol must not
 assume a particular solution before that path is designed.
 
-#### 3.2.6. Window Eligibility and Compositor-Facing Surfaces (proposal)
+#### 3.2.6. Window Eligibility and Compositor-Facing Surfaces
 
-An IRIS-capable Visual is a capability marker for Windows that may use
-IRIS-managed image content. It does not define the storage format, component
-mapping, alpha representation, or color encoding of that content. IRIS does
-not add a new core Visual class or change the meaning of an existing Visual.
-Any extended Visual attributes are queried through IRIS and are immutable
-properties of the Visual on that screen.
+An IRIS-capable Visual is a proposed capability marker for Windows that may
+use IRIS-managed image content. It does not define the storage format,
+component mapping, alpha representation, or color encoding of that content.
+IRIS does not add a new core Visual class or change the meaning of an existing
+Visual. Whether this marker is needed, and how its immutable per-screen
+attributes are queried, remain open design questions.
 
 The Pixmap's Pixel Format and Image Description association remains the
 authoritative description of its samples. It is not inherited from the Window
-and is not replaced by the Window's Visual. A Window using an IRIS-capable
-Visual may present an IRIS-associated Pixmap when the Visual and screen
-capabilities permit that Pixel Format. An untagged Pixmap remains untagged;
-the Visual alone must not cause the server to infer a color encoding or HDR
-semantics for it. Ordinary Windows and ordinary Pixmaps retain their existing
-core behavior.
+and is not replaced by the Window's Visual. A Window using an eligible Visual
+may present an IRIS-associated Pixmap when the Visual and screen capabilities
+permit that Pixel Format. An untagged Pixmap remains untagged; the Visual
+alone must not cause the server to infer a color encoding or HDR semantics
+for it. Ordinary Windows and ordinary Pixmaps retain their existing core
+behavior.
 
-Present continues to identify the content Pixmap through its existing
+Present continues to identify submitted content through its existing
 PresentPixmap request. When that request is accepted, the server snapshots
-the Pixmap's complete IRIS association along with the content reference.
-The association describes the source samples of that Pixmap. Frame Metadata,
+the Pixmap's complete IRIS association along with the content reference. The
+association describes the source samples of that Pixmap. Frame Metadata,
 when supplied, remains a separate one-shot value associated with the exact
 Present Window and serial; it describes the final frame at the presentation
 boundary and must not be inferred from the source Pixmap's Image Description.
 
-Composite and IRIS content have different object contracts. The existing
-CompositeNameWindowPixmap operation names a core Pixmap with the Window's
+**Architectural decision: compositor-facing content uses a separate IRIS
+Surface; the core Composite backing-Pixmap contract remains unchanged.**
+CompositeNameWindowPixmap continues to name a core Pixmap with the Window's
 ordinary X11 depth and Pixmap semantics. It must not silently return a
 non-core FP16 allocation, claim that a 64-bpp buffer is an ordinary core
 Pixmap, or down-convert IRIS content merely to satisfy the legacy interface.
 Composite continues to provide the Window hierarchy, redirection, geometry,
 stacking, clipping, and Damage behavior defined by its existing protocol.
 
-**Preferred proposal: a separate compositor-facing IRIS Surface.** A Surface
-is an IRIS-managed content object associated with a Window, not a core
-Drawable or Pixmap. A negotiated compositor-facing interface may publish
-immutable Surface buffer generations corresponding to accepted Window
-content updates. Each generation describes the actual samples it exposes,
+An IRIS Surface is a compositor-facing content interface associated with a
+Window, not a core Drawable or Pixmap. It exposes immutable content
+generations. Each generation describes the actual samples it exposes,
 including its Pixel Format, Image Description, dimensions, storage planes,
-and synchronization requirements. The compositor acquires and releases
-generations through IRIS operations; it continues to use Composite for
+and synchronization requirements. A generation may refer directly to
+submitted Pixmap storage when its format and synchronization are suitable,
+or to a server-produced buffer when conversion or another implementation
+step is required. If samples are changed, the generation's Pixel Format and
+Image Description must describe the resulting samples, not the original
+source by assumption. The compositor continues to use Composite for
 ordinary Window relationships and geometry.
 
-A Surface generation may reference the submitted Pixmap storage directly
-when its format and synchronization are suitable, or may reference a
-server-produced buffer when conversion or another implementation step is
-required. The protocol describes the resulting samples and their lifetime;
-it does not prescribe where a color transform executes. Any implementation
-that changes the samples must expose a Pixel Format and Image Description
-that describe the resulting content, not the original source by assumption.
+A published generation is a stable snapshot. Replacing it with a newer
+generation does not invalidate a generation already acquired by a consumer.
+The server retains the storage and metadata references needed by each
+acquired generation until that consumer releases it or its use is otherwise
+completed or cancelled. Destroying a Window, invalidating a client-visible
+identifier, or publishing a replacement must not require waiting for all
+consumers before invalidation; internal references protect already acquired
+work. Numeric identifier reuse, if any identifier is assigned by the eventual
+protocol, must not redirect an existing generation or consumer to a new
+object.
 
-The separate-Surface proposal avoids changing CompositeNameWindowPixmap's
-core Pixmap contract and avoids making ordinary core drawing, GC, Render,
-DRI3, or Pixmap depth/bpp rules implicitly understand FP16. Extending the
-existing Composite backing object instead would require a separately
-negotiated format contract throughout those interfaces and is not assumed to
-be safe merely because Composite can name a Pixmap.
+The Surface is deliberately separate from Composite's core Pixmap. This
+avoids making ordinary core drawing, GC, Render, DRI3, or Pixmap depth/BPP
+rules implicitly understand FP16. Extending the existing Composite backing
+object would require a separately negotiated format contract throughout
+those interfaces and is not part of this design.
 
-The following details remain open before this proposal can become normative:
-- whether a Surface is created explicitly or exists only while a compositor
-  subscribes to an IRIS-capable Window;
+The architectural separation is decided, but the following protocol details
+remain open and must not be inferred from this section:
+- whether a Surface is created explicitly or exists as server-managed
+  Window-associated state while a compositor is subscribed;
 - how the compositor proves ownership of Composite redirection and obtains
   authorization to subscribe;
-- how Window content generations are announced, acquired, superseded, and
-  released, including fences and resize;
+- how generations are announced, acquired, superseded, and released,
+  including fences, resize, and consumer disconnect;
+- which Window content changes publish generations in the initial profile.
+  A Present-driven path is the leading initial candidate; ordinary drawing
+  and Damage-driven updates are not implicitly covered;
 - whether a Window may switch between ordinary and IRIS content while
-  redirected, and the required behavior when the compositor lacks the
-  negotiated Surface capability;
+  redirected, and the behavior when the compositor lacks the negotiated
+  Surface capability;
 - whether the initial implementation needs Surface handoff at all, or only
   the Pixmap and Present metadata portions of IRIS.
 
-This proposal does not change the existing Present or Composite wire
-protocols and does not make Surface handoff a prerequisite for using Image
+This section does not change the existing Present or Composite wire protocols
+and does not make Surface handoff a prerequisite for using Image
 Descriptions or querying output capabilities.
 
 ### 3.3. Output Color Capabilities
@@ -865,7 +874,7 @@ uses one or more of them together while rendering or presenting a frame.
 
 ### 3.6. Proposed Object and Reference Model
 
-The current model contains two reusable IRIS resource classes and two
+The current model contains two reusable IRIS resource classes and three
 non-resource interfaces:
 
 - **Image Description resource:** allocated and owned using normal X11
@@ -887,11 +896,20 @@ non-resource interfaces:
   by the requesting client, Present window, and Present serial. It is
   consumed by one matching Present operation or removed by explicit
   cancellation, client disconnection, or the specified failure cleanup path.
+- **Compositor-facing Surface interface:** Window-associated server state
+  that publishes immutable content generations to an authorized compositor.
+  It is distinct from a core Drawable, Pixmap, or Composite backing Pixmap.
+  The architectural separation is decided, but its creation model, public
+  identity (if any), authorization, generation events, and acquire/release
+  requests remain to be specified.
 
 This model intentionally avoids making every color-related concept an X11
 resource. Only state that benefits from reuse and independent lifetime needs
 an IRIS resource identifier. Output identity already exists in RandR, while
-frame metadata is inherently tied to a single presentation operation.
+frame metadata is inherently tied to a single presentation operation. The
+Surface is currently modeled as a Window-associated interface rather than a
+new core Drawable or a committed client-visible XID resource; whether its
+eventual protocol needs a separate IRIS resource identifier remains open.
 
 The initial image-storage association is attached to a Pixmap and does not
 introduce a separate IRIS resource for the association itself. It contains
