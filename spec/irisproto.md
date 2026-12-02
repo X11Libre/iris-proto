@@ -970,6 +970,93 @@ handling are proven. Which source changes trigger generations in the initial
 profile remains open; Present-driven publication is the leading candidate,
 not an approved requirement.
 
+**Provisional generation production and update triggers (not a frozen
+implementation contract).** A Surface generation represents the complete
+Window content snapshot at one server-ordered source revision. The initial
+generation is a full-content transform produced after subscription has
+succeeded, the Window is viewable, and Composite has established its
+redirected backing Pixmap. No partial or uninitialized contents may be
+published as the initial generation.
+
+For subsequent updates, the baseline change detector should be a server-side
+Damage registration on the Window, rather than treating Present requests as
+the authoritative content-change stream. The Damage implementation associates
+a Window registration with its current backing Pixmap and moves that
+registration when the Window's pixmap is replaced. Its report-after-operation
+mode can notify IRIS after the drawing operation has been submitted. The
+callback should only accumulate damage and schedule work; it must not perform
+a potentially expensive color transform in the middle of the drawing
+operation. Multiple damage reports received before a transform starts should
+be unioned/coalesced into one pending update.
+
+The Damage notification is a dirty indication, not a GPU-completion fence and
+not proof that every possible writer has reported its changes. Before reading
+the source, the producer must establish ordering after all writes belonging
+to the selected source revision. If those writes and the transform do not
+share a correctly ordered GPU queue, an explicit synchronization or a
+private source snapshot is required. The producer must also prevent later
+writes from racing with the source read. The destination generation is always
+a fresh private allocation; it is never an in-place update of a published or
+leased buffer. A transform is publishable only after its writes are complete
+and its producer synchronization is available.
+
+The initial profile should conservatively perform a full-window transform for
+each published generation. Damage regions are useful for coalescing and
+avoiding work when no content changed, but partial destination updates,
+copy-forward from older generations, and reuse of a published allocation are
+deferred. If additional damage arrives while a transform is in progress, it
+belongs to a subsequent source revision and must be retained for a later
+generation; it must not alter the transform or destination already in flight.
+An unacquired generation may be superseded by a newer completed generation.
+An acquired generation remains immutable until its lease is safely released.
+
+The expected generation triggers are:
+
+- successful subscription and first availability of a viewable redirected
+  source: publish a full generation;
+- non-empty source pixel damage: mark the Surface dirty and coalesce it with
+  other damage before starting a transform;
+- backing-Pixmap replacement, resize or change of source storage dimensions,
+  and resume after loss of viewability: invalidate the pending source
+  snapshot and produce a fresh full generation once the new source is ready;
+- change to the source Pixel Format, Image Description, alpha/storage
+  interpretation, or transform configuration: produce a new generation even
+  if no pixel damage was reported, because the meaning or resulting samples
+  have changed;
+- Window move, stacking, clipping, and visibility changes that do not alter
+  the source samples or storage dimensions: do not by themselves require a
+  new content generation; Composite remains authoritative for those
+  relationships.
+
+Present submission is not itself a generation trigger. A PresentPixmap request
+may be queued, delayed by fences or MSC scheduling, copied, skipped, or
+otherwise not yet have changed the Window's redirected contents when the
+request is accepted. For a manually redirected Window, the Present flip path
+rejects the redirected Window backing Pixmap as a flip target; the normal copy
+path writes the update into the Window drawable through CopyArea. That actual
+copy is the content change and should be observed through Damage, rather than
+publishing on request acceptance or relying on Present completion as a
+substitute for source damage. The exact integration must still be verified
+against the selected Xserver/DDX path.
+
+Damage is the baseline notification mechanism, not a blanket guarantee that
+all accelerated or driver-private writes are visible to it. Every supported
+path that can modify the redirected source outside the wrapped DIX/Render
+operations must report the affected region through the Damage mechanism or
+an equivalent narrow internal IRIS dirty hook. If a driver path cannot provide
+that guarantee and cannot establish source-write ordering, Surface handoff
+must be reported unsupported for that path rather than silently publishing
+stale or torn content.
+
+Damage coordinates, clipping, child-window behavior, internal-draw
+suppression, and callback ordering must be checked for the actual
+Composite/glamor/DDX integration before implementation. In particular,
+server-internal operations that intentionally suppress ordinary Damage
+notifications need an explicit policy: IRIS must neither miss legitimate
+source updates nor recursively treat its own private destination work as
+source damage. The listener's internal/non-internal setting and the exact
+source-revision boundary remain implementation questions.
+
 The Surface is deliberately separate from Composite's core Pixmap. This
 avoids making ordinary core drawing, GC, Render, DRI3, or Pixmap depth/BPP
 rules implicitly understand FP16. Extending the existing Composite backing
