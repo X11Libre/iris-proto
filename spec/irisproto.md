@@ -766,9 +766,11 @@ Composite or Present wire protocols:
    one producer-fence FD. The generation becomes leased only when the
    descriptor-bearing reply has been successfully published.
 3. After its final GPU read, the compositor issues `ReleaseBuffer` for the
-   same generation and supplies a release-fence FD. If it submitted no GPU
+   acquired lease and supplies a release-fence FD. If it submitted no GPU
    read, it must send an explicit `NO_USE` release with no FD. Missing
-   release is never interpreted as completion.
+   release is never interpreted as completion. The preferred identity
+   proposal below uses an opaque lease token so release remains possible
+   after the context or Window XID has been invalidated.
 
 The descriptor describes the actual exported storage: FourCC, modifier,
 dimensions, plane count, and per-plane object index, stride, and offset.
