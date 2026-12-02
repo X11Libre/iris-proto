@@ -130,16 +130,23 @@ proposed to contain the following logical information:
 1. **RGB colorimetry:** either a well-known, predefined color-space
    identifier with fully specified semantics, or explicitly supplied red,
    green, and blue primary chromaticities plus a white-point chromaticity.
-   A parameterized space must be sufficiently defined to derive its RGB-to-
-   reference XYZ relationship unambiguously. The protocol must define the
-   chromaticity coordinate system, precision, valid ranges, and treatment of
+   The parameterized form should use a single explicitly named chromaticity
+   coordinate system (the CIE 1931 xy chromaticity diagram is the current
+   candidate) and a defined reference observer. The values must be sufficient
+   to derive the RGB-to-XYZ relationship without relying on server defaults.
+   The protocol must define precision, valid ranges, and treatment of
    degenerate or non-physical primary sets.
 2. **Transfer characteristics:** a well-known transfer-function identifier
    or a parameterized transfer function from a precisely specified family.
-   The function applies to the encoded color components, not to alpha.
-   Identifiers must refer to defined mathematical behavior and, where
-   applicable, a named external standard revision; names such as "gamma" or
-   "HDR" alone are not sufficient.
+   The description must identify the decoding semantics that map encoded
+   component values into the declared light domain. Where an external standard
+   distinguishes an OETF, EOTF, or OOTF, the specification must say which
+   function is represented and how any remaining display/viewing-dependent
+   stage is handled; the terms must not be used interchangeably. The function
+   applies to the encoded color components, not to alpha. Identifiers must
+   refer to defined mathematical behavior and, where applicable, a named
+   external standard revision; names such as "gamma" or "HDR" alone are not
+   sufficient.
 3. **Component code range:** where required, the mapping from stored component
    code values to the normalized input domain of the transfer function. This
    is distinct from the pixmap's bit depth and packing. The protocol must
@@ -155,13 +162,16 @@ profile. The exact definitions, parameterization, and interoperability
 requirements remain to be specified.
 
 Transfer functions do not all have the same luminance semantics. In
-particular, PQ is an absolute display-referred encoding, while other common
-encodings are relative or require additional viewing/display assumptions.
-The Image Description model must make the luminance reference unambiguous
-where the selected transfer characteristic requires one. It must not infer
-absolute luminance from bit depth, output capability, or an unrelated
-mastering-display metadata block. The exact reference-white, nominal
-luminance, and HLG system/viewing parameters are still open design items.
+particular, SMPTE ST 2084 (PQ) maps to an absolute display-referred luminance
+domain, while HLG uses a scene-referred transfer characteristic whose final
+display rendering includes a viewing/display-dependent stage. Other common
+encodings are relative and require a reference scale to relate their linear
+values to absolute luminance. The Image Description model must make the
+luminance reference unambiguous where the selected transfer characteristic
+requires one. It must not infer absolute luminance from bit depth, output
+capability, or an unrelated mastering-display metadata block. The exact
+reference-white, nominal luminance, and HLG system/viewing parameters are
+still open design items.
 
 A predefined color-space identifier is a shorthand for a complete, stable
 set of colorimetry and transfer semantics. It must not silently change
