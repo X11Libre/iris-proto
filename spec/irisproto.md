@@ -1121,7 +1121,6 @@ backing storage independently of the Pixmap XID. Actual GPU write use depends
 on the imported format, modifiers, API, and driver, but the server cannot
 treat the exported FD as read-only or revoke it by invalidating the XID.
 
-
 The Context owner's Composite-redirection authority therefore does not imply
 exclusive write ownership of the source Pixmap. The initial IRIS profile
 must not assume that the source remains stable during a snapshot or that
