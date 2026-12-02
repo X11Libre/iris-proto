@@ -1647,6 +1647,61 @@ keep legacy Composite behavior unchanged. The exact capability-query
 representation, runtime transition events, and whether a constrained
 synchronous profile is worth specifying remain TBD.
 
+### 3.2.9. Candidate DIX storage-record attachment and destruction
+
+The Pixmap exposure record should use existing DIX private storage rather
+than extending `PixmapRec` or `ScreenRec`. `PixmapRec` already contains
+`devPrivates`, and `PRIVATE_PIXMAP` is an existing screen-specific private
+type. A pointer-sized private key can attach the IRIS record to each
+Pixmap; the key's value is a reference to the storage-scoped state described
+in §3.2.7. Per-screen provider state can similarly use the existing
+`PRIVATE_SCREEN` mechanism. This avoids changing public or driver-visible
+structure layouts.
+
+The key must be registered during server extension initialization, before
+`PixmapScreenInit()` computes `totalPixmapSize` and before root-window and
+other normal Pixmap allocation begins. `PRIVATE_PIXMAP` has no late-object
+fixup path: registration after Pixmap objects have been created is not a
+safe lazy-initialization strategy. The implementation must verify that no
+DDX has allocated Pixmaps before the IRIS key is registered; if that
+startup ordering cannot be guaranteed, the design needs a different
+attachment mechanism rather than a late private-key registration.
+
+`dixFiniPrivates()` only finalizes the private allocation accounting; it
+does not invoke a per-key destructor. The private pointer therefore needs
+an explicit cleanup path. The current DIX internal
+`dixScreenHookPixmapDestroy()` hook is a candidate: DIX invokes it only
+when the Pixmap is actually being destroyed (reference count reaches one),
+and before calling the DDX `ScreenRec->DestroyPixmap()` procedure. The
+IRIS callback can detach the private pointer and drop the Pixmap-owned
+reference to the record without wrapping or replacing the DDX destroy
+procedure. This callback is distinct from ordinary Pixmap unref operations;
+it must not run while a Composite alias, Window, or accepted source read
+still retains the Pixmap.
+
+Accepted source reads that still need the Pixmap must retain a Pixmap
+reference, so the final destroy hook cannot run until those reads have
+released it. If an asynchronous backend retains only a physical storage
+reference rather than a PixmapPtr, the IRIS storage record must separately
+retain that backend object and its own lifetime until the backend reports
+safe completion. The hook drops only the Pixmap's ownership reference; it
+must not free a record still retained by an accepted operation or backend.
+
+The storage-identity requirement in §3.2.7 also applies to shared Pixmap
+backings. In particular, Xserver has `PixmapShareToSecondary()` and
+`SetSharedPixmapBacking()` paths in which distinct Pixmap objects can refer
+to shared physical storage; `PixmapRec::primary_pixmap` records one such
+relationship. A private record keyed only by PixmapPtr is insufficient
+unless the DDX/provider propagates a common storage identity or shares the
+exposure record across those aliases. If the backend cannot do so, shared
+or secondary-GPU aliases must be excluded from Surface source eligibility.
+
+The private-key registration point, per-screen destroy-hook registration
+and unregistration order, shared-backing propagation, and interaction with
+DDX-specific Pixmap destruction remain implementation-audit items. This is
+a candidate internal attachment strategy, not an ABI or implementation
+decision.
+
 ### 3.3. Output Color Capabilities
 
 Output Color Capabilities describe what a display output can support and
