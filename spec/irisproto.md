@@ -1098,8 +1098,10 @@ is exclusively written by the server. `CompositeNameWindowPixmap` checks
 that the Window is viewable and Composite-redirected, then creates a Pixmap
 resource referring to the current `GetWindowPixmap()`; it does not check
 that the requesting client owns the Composite manual-redirection
-registration. The normal XACE resource-creation check still applies, but
-there is no built-in redirect-owner restriction in this path.
+registration. This matches the Composite protocol semantics: the Window need
+only be redirected by any client, not specifically by the naming client. The
+normal XACE resource-creation check still applies, but there is no built-in
+redirect-owner restriction in this path.
 
 The modesetting DRI2 implementation returns `GetWindowPixmap()` as the
 `DRI2BufferFrontLeft` backing Pixmap for Window drawables, and returns a
