@@ -1202,6 +1202,51 @@ connection. The matching Present operation consumes the attachment once.
 
 Exact request names, field layouts, validation, and error behavior are TBD.
 
+### 4.5. Compositor Context and Surface Handoff Operations
+
+The following semantic operation sequence is the preferred design direction.
+It does not assign request names, opcodes, field layouts, event numbers, or
+error codes.
+
+1. **Create Context and claim screen.** The client supplies a new Context XID
+   and a selector for the logical screen. A root Window XID is the preferred
+   selector because it names the actual X screen in the client's namespace
+   and naturally follows the unified logical-screen model under Xinerama.
+   The server validates the root, allocates and initializes the Context, and
+   acquires the exclusive screen claim as one transaction. If the claim is
+   already held, return failure without leaving a Context resource or claim.
+   The exact selector encoding and error precedence remain TBD.
+2. **Subscribe Window.** The Context owner requests publication for a Window
+   on the Context's logical screen. The server verifies that the requesting
+   client owns the Context and the effective Composite manual-redirection
+   registration for that Window. Subscription does not create, change, or
+   remove Composite redirection. The server creates the Window-associated
+   Surface state only after all checks and allocations succeed.
+3. **Announce generation.** When a qualifying source update has been
+   transformed into a complete immutable destination, the server publishes a
+   new context-wide generation number and sends a notification to the Context
+   owner. The notification itself carries no FDs.
+4. **Acquire generation.** The Context owner requests one exact announced
+   generation. A successful response transfers the buffer descriptor and
+   required FDs and returns a unique opaque lease token. The lease is created
+   only if the descriptor-bearing reply is successfully published.
+5. **Release lease.** After all GPU reads have completed or been ordered by a
+   consumer release fence, the client releases the lease using its token.
+   A no-read path uses an explicit no-use release. Releasing a lease does not
+   require the Context or Window XID to remain valid.
+6. **Unsubscribe or destroy Context.** Unsubscribe revokes that Window's
+   Surface and all unacquired generations. Destroying the Context revokes
+   every subscription and releases the screen claim. In both cases, already
+   acquired leases remain independently valid until safely released or
+   quarantined.
+
+The Context resource and screen claim are committed atomically. Subscription
+creation must likewise be atomic with its authorization checks and internal
+state allocation. No partially authorized Surface may be observable after a
+failed request. A duplicate-subscription policy, viewability requirements,
+source-update triggers, exact failure/error behavior, and whether an
+unsubscription operation is required in the initial profile remain TBD.
+
 ### 4.5. Request Encoding
 
 Specify byte order, alignment, padding, variable-length data, and maximum
