@@ -18,7 +18,7 @@ pkgconfig = import('pkgconfig')
 iris_inc = include_directories('include')
 
 install_data(
-  'spec/irisproto.txt',
+  'spec/irisproto.md',
   install_dir: get_option('datadir') / 'doc' / 'iris-proto',
 )
 
