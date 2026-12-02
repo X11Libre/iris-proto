@@ -1568,9 +1568,12 @@ The internal capability assessment should keep these requirements
 independent so diagnostics can identify the missing part:
 
 - **Source-write coverage:** every supported writer of the redirected
-  Window backing Pixmap reports dirty state after command submission,
-  through the Damage wrappers or a narrow writer hook. Child-window and
-  geometry false positives are acceptable; silent missed writes are not.
+  Window backing Pixmap reports dirty state at a defined ordering point,
+  through the Damage wrappers or a narrow writer hook. Post-submission
+  notification is preferred. If a callback precedes actual queue submission,
+  the provider must defer snapshot scheduling until submission is guaranteed
+  and pair it with the required queue dependency. Child-window and geometry
+  false positives are acceptable; silent missed writes are not.
 - **Source-revision serialization:** for each writer queue, the provider
   can place the snapshot read after all writes in the selected revision and
   prevent later writes from overlapping that read. A one-way acquire fence
@@ -1704,11 +1707,15 @@ The DRI2 PRIME path is a concrete instance, not merely a theoretical alias:
 `PixmapShareToSecondary()`, and caches the secondary Pixmap while its
 `primary_pixmap` still matches. In modesetting, `ms_dri2_copy_region2()`
 uses that secondary drawable for the FrontLeft copy when the DRI2 screen
-differs from the Window's screen. The generic DRI2 copy path reports Damage
-on the original drawable after the driver copy returns. This confirms dirty
-notification, but not cross-GPU completion or snapshot exclusion. The
-provider must either establish a two-sided dependency for this secondary
-writer queue or mark that Window's Surface path unsupported.
+differs from the Window's screen. The generic DRI2 copy path calls DamageRegionAppend/ProcessPending on the
+original drawable after the driver copy callback returns. In modesetting,
+ms_dri2_copy_region2() explicitly queues batch work for later submission from
+the flush-callback chain before the DRI2 reply or swap event. Therefore the
+Damage notification can precede actual queue submission; it is only a dirty
+indication and must not start a cross-queue snapshot immediately. The
+provider must defer the snapshot until the writer submission boundary is
+reached and establish a two-sided dependency across the secondary/primary
+queues, or mark that Window's Surface path unsupported.
 
 The storage-identity requirement in §3.2.7 also applies to shared Pixmap
 backings. In particular, Xserver has `PixmapShareToSecondary()` and
