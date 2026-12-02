@@ -241,7 +241,8 @@ belongs to the separate, one-shot Frame Metadata association.
 Topics still to resolve include the exact description variants, predefined
 space registry, transfer-function registry and parameterization, numeric
 precision, code-range semantics, luminance references, alpha association,
-resource sharing, and the precise image-storage association.
+cross-client resource sharing, and the exact request encodings and error
+definitions for Pixmap association operations.
 
 
 #### 3.2.4. Description Variants
@@ -418,9 +419,13 @@ unchanged. Querying reports the associated Image Description XID, or an
 explicit untagged result. Detaching removes the association and is harmless
 when the Pixmap is already untagged. In the initial profile, the requesting
 client must own both resources. These operations are independent of Present
-and do not alter the Pixmap's storage format. Any alpha-association
-information remains distinct from the reusable color encoding and is not
-included in these operations in the initial model.
+and do not alter the Pixmap's storage format. Association requests are ordered
+with other requests on the same X11 connection; a later request that consumes
+the Pixmap observes the association state established by all earlier requests
+from that connection. Each consuming operation snapshots the association
+when the server accepts that operation. Any alpha-association information
+remains distinct from the reusable color encoding and is not included in
+these operations in the initial model.
 
 ### 4.3. Output Requests
 
@@ -472,6 +477,8 @@ Define extension-specific errors, use of core X11 errors, and validation rules.
 The specification must define behavior for at least:
 
 - unknown or invalid resource identifiers;
+- attempts to destroy an Image Description that is still associated with a
+  Pixmap;
 - invalid enum values and malformed descriptions;
 - unsupported capabilities or metadata;
 - invalid output identifiers;
