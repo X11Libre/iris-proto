@@ -168,32 +168,67 @@ using the RGB colorimetry to derive tristimulus values. The transfer function
 and the RGB primaries/white point therefore describe different parts of the
 encoding and must not be conflated.
 
-Transfer characteristics also differ in their luminance domain:
+Transfer characteristics also differ in their luminance domain and in
+which stage of the image pipeline they describe:
 
-- **Absolute display-referred:** SMPTE ST 2084 (PQ) defines an EOTF whose
-  decoded values represent absolute display luminance in cd/m². Its defined
-  signal range represents luminance from 0 to 10,000 cd/m². No additional
-  reference-white scale is applied to reinterpret those decoded values.
-- **Relative:** common SDR transfer functions, including sRGB and
-  conventional power-law/parametric curves, produce linear values relative
-  to a reference white. A parameterized description must state the
-  reference-white luminance in cd/m² when the values are to be related to
-  absolute light. This luminance scale is distinct from the white-point
-  chromaticity in the RGB colorimetry.
-- **Scene-referred:** HLG's inverse OETF produces a scene-linear signal; it
-  does not by itself specify absolute display luminance. The subsequent
-  display rendering/OOTF depends on display and viewing conditions, including
-  the system gamma and nominal display luminance. Those parameters must be
-  explicit wherever a protocol operation claims to determine the resulting
-  display luminance. They must not be silently selected from server or
-  monitor defaults.
+- **Absolute display-referred (PQ):** SMPTE ST 2084 defines an EOTF whose
+  decoded values represent absolute display luminance in cd/m². The defined
+  signal range represents luminance from 0 to 10,000 cd/m². The PQ transfer
+  function therefore supplies its own absolute scale; no additional
+  reference-white scale is applied. RGB primaries and white point remain
+  separate colorimetry parameters.
+- **Relative display-referred or relative-light encodings (for example,
+  sRGB):** decoding produces linear component values relative to the
+  encoding's reference white. That reference is a normalized scale, not a
+  fixed luminance in cd/m². The Image Description must not imply that sRGB
+  white has one universal physical luminance. Mapping the relative reference
+  white to the target display's white level is a rendering decision. If a
+  source format explicitly defines an absolute luminance scale in addition
+  to its relative encoding, that scale must be represented separately and
+  unambiguously; it must not be confused with the RGB white-point
+  chromaticity or the target display white level.
+- **Scene-referred (HLG):** for the ITU-R BT.2100 HLG system, the inverse
+  OETF maps the non-linear signal to relative scene-linear component values.
+  This is the source-decoding operation described by an Image Description.
+  It does not by itself specify display luminance. The subsequent OOTF maps
+  scene-linear light to display-linear light and depends on display and
+  viewing conditions. In the BT.2100 reference model these include nominal
+  display peak luminance, system gamma, and black-level handling. They are
+  not intrinsic properties of the source Pixmap and must not be stored as
+  per-image HLG decoding parameters.
 
-The protocol must identify which function and luminance domain a transfer
-characteristic represents. In particular, an OETF, EOTF, and OOTF are not
-interchangeable. A source Image Description must not acquire mastering-display
-or content-light metadata as a substitute for these semantics; metadata for
-the final composed frame belongs to Frame Metadata.
+The protocol must identify the exact function represented by each transfer
+characteristic, including the applicable standard and revision. An OETF,
+inverse OETF, EOTF, and OOTF are not interchangeable. In particular, an HLG
+Image Description identifies the HLG inverse-OETF source decoding semantics;
+it does not prescribe a display OOTF or its system gamma. The compositor or
+other rendering stage applies the appropriate display rendering policy using
+the relevant output and viewing context. IRIS must not invent defaults for
+that stage, but the initial Image Description model does not expose
+per-Pixmap controls for it.
 
+A source Image Description must not acquire mastering-display or content-light
+metadata as a substitute for these semantics; metadata for the final composed
+frame belongs to Frame Metadata. Output Color Capabilities describe the
+output's supported and active state, but they do not turn display-dependent
+HLG rendering parameters into source-image properties. Any future protocol
+control over rendering intent or OOTF parameters must be designed separately
+from Image Description.
+
+The reference white used by a relative transfer function is a luminance
+normalization concept and is distinct from the white-point chromaticity in
+RGB colorimetry. Likewise, a source's absolute luminance scale, when one is
+defined, is distinct from the target output's white level and peak luminance.
+The protocol must keep these concepts separate and must not infer one from
+the other.
+
+A predefined color-space identifier is a shorthand for a complete, stable
+set of colorimetry, transfer, and source-luminance semantics. It must not
+silently change meaning between protocol revisions. A parameterized
+description must carry all values required by its declared source model; it
+must not rely on the server's current monitor, desktop profile, or
+implementation defaults. The exact parameter representations, supported
+domains, and validation limits remain to be specified.
 A predefined color-space identifier is a shorthand for a complete, stable
 set of colorimetry, transfer, and luminance-reference semantics. It must not
 silently change meaning between protocol revisions. A parameterized
