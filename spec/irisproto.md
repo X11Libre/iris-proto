@@ -1145,11 +1145,12 @@ every `DixWriteAccess` lookup would unnecessarily break these operations.
 The existing XACE resource-access hook is useful for access control, but its
 timing matters. DIX calls `XaceHookResourceAccess()` before returning a
 resource lookup. The callback manager invokes every registered callback, and
-`AddCallback()` prepends new callbacks, so a later-registered IRIS callback
-runs before previously registered Security/SELinux callbacks. An XACE
-callback that records `DixWriteAccess` therefore records a write-capable
-attempt, not necessarily a granted access: a later callback may still deny
-it. A sticky attempt bit is safe but can reject a subscription unnecessarily.
+`AddCallback()` prepends new callbacks, so callbacks run in reverse
+registration order. IRIS cannot assume it runs after every Security/SELinux
+callback: any callback registered later than IRIS can still deny the access
+after IRIS has seen it. An XACE callback that records `DixWriteAccess`
+therefore records a write-capable attempt, not necessarily a granted access.
+A sticky attempt bit is safe but can reject a subscription unnecessarily.
 If exact granted-access accounting is required, prefer a narrow DIX
 post-XACE-success observer or producer-specific notification after successful
 export/use. An enforcement callback must set a failure status without ever
@@ -1200,6 +1201,21 @@ per-screen resource lookups performed by PanoramiX request handlers, not just
 the outer logical XID. No PanoramiX-aware DRI2/DRI3 direct-buffer path was
 found; do not assume the outer `XRT_PIXMAP` wrapper is an ordinary Pixmap
 drawable.
+
+The PanoramiX alias path is not a reason to enable legacy multi-screen
+Xinerama for the initial IRIS profile. In current Xserver master,
+`DRI2ExtensionInit()`, `dri3_extension_init()`, and
+`present_extension_init()` all return without registering their extensions
+when `PanoramiXIsEnabled()`; the Xorg DRI initializer also refuses direct
+rendering. The multi-screen `xf86RandR12Init()` path returns without
+initializing RandR when PanoramiX is enabled (the one-screen case instead
+disables PanoramiX). Thus actual legacy PanoramiX mode conflicts with the
+requirement to retain individually addressable RandR outputs and removes the
+normal DRI2/DRI3/Present direct-rendering paths. Do not equate IRIS's
+single-logical-screen model with enabling the PanoramiX extension. The
+intended initial model should be one ordinary X `ScreenRec` with its RandR
+outputs, leaving PanoramiX disabled; actual PanoramiX multi-screen support
+remains a separate, deferred integration problem.
 
 A pre-existing alias used only for reads need not by itself block
 subscription. Subscription must fail or remain unsupported if a direct
@@ -1299,6 +1315,29 @@ required glamor finish before notifying the secondary screen. The software fb
 path is synchronous. The Damage layer also wraps ordinary GC operations and
 Render Composite/Glyphs. These examples establish useful contracts, not
 exhaustive coverage of every DDX or vendor acceleration path.
+
+**Provisional backend support envelope.** Surface publication must be
+capability-gated per screen/driver, not assumed for every DDX:
+- The MI/fb software path is synchronous. Where its drawing paths are covered
+  by the Damage wrappers or the explicit fb damage calls above, a server-side
+  snapshot copy can be ordered synchronously.
+- Glamor operations use the screen's GL context. A snapshot copy submitted to
+  that same context is ordered after earlier glamor writes and before later
+  writes. `glamor_egl_flush_fence_fd()` can export an EGL native-fence
+  `sync_file` for prior work in that context. If snapshot/transform work runs
+  on a different context or queue, the backend must import/wait that fence or
+  otherwise prove two-sided ordering; no generic IRIS EGL-fence import/wait
+  path has been identified in the current tree. Routine `glamor_finish()`
+  / `glFinish()` remains a blocking fallback, not the default.
+- EXA requires the source writes and snapshot copy to share the driver's
+  ordered engine queue, or a completion wait before a CPU snapshot.
+  `exaMarkSync()` records a driver marker after asynchronous drawing and
+  `exaWaitSync()` calls the driver's `WaitMarker` before CPU code relies on
+  framebuffer contents. This is screen-wide completion, not a per-Pixmap
+  fence; no generic cross-engine dependency is provided by EXA.
+- Vendor/private DDX, video-engine, or other asynchronous writer paths remain
+  unsupported until the driver supplies both accurate dirty reporting and
+  the required acquire-plus-exclusion/serialization guarantee.
 
 Routine whole-context `glFinish()`
 must not be the default; whether a deliberately synchronous fallback is
