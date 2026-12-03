@@ -2201,6 +2201,167 @@ with other callbacks (notably Record's output-flush callback) still require
 careful handling.
 
 
+### 3.2.9.4. Source revision boundary and writes concurrent with a transform
+
+A Surface generation MUST describe one complete, immutable source snapshot.
+The implementation must distinguish four different points in the pipeline:
+
+1. a dirty notification says that a refresh may be needed;
+2. writer submission establishes where a source update sits in its producer
+   queue;
+3. snapshot-read completion establishes when the live source may be written
+   again by another queue;
+4. transform completion makes the immutable result eligible for publication.
+
+These points are not interchangeable. In particular, Damage is not a source
+revision boundary, a producer fence is not a write-exclusion mechanism, and
+transform completion is not the point at which the live source becomes safe
+to reuse.
+
+**Internal revision identity.** Each Surface maintains a server-internal
+monotonic dirty serial. Supported writer paths advance or mark this serial
+only at a defined post-submission point. Damage callbacks may coalesce several
+writes and may report conservative false positives; the serial is therefore
+an ordering token, not a pixel-change count or content hash. A snapshot records
+the dirty serial observed when its source-read operation is placed in the
+ordered source queue, together with the backing-storage identity/generation,
+dimensions, Pixel Format, Image Description, and relevant transform
+configuration. This captured tuple is immutable for the lifetime of the
+snapshot. The internal source serial is distinct from the context-wide public
+Surface generation number, which is assigned when transformed content is
+ready to announce.
+
+**Snapshot procedure.** The initial profile uses a fresh, private snapshot
+allocation rather than transforming directly from the live Window backing
+Pixmap:
+
+1. Coalesce pending dirty indications. Before starting a snapshot, retain the
+   current storage record and the immutable source/transform metadata needed
+   for the operation, and allocate a fresh private snapshot destination.
+2. Establish dependencies for every write submitted before the selected
+   source revision. The snapshot read/copy is queued after those writes.
+3. Establish write exclusion for the duration of that source read. Every
+   later write to the same physical backing must be ordered after the snapshot
+   read completes. Queue order provides this automatically when both
+   operations use the same ordered queue. A different writer queue must wait
+   on a snapshot-read completion dependency before modifying the backing.
+4. Copy the complete source image into the private snapshot. The copy's
+   position in the ordered producer stream is the source-revision boundary.
+   The snapshot must not be published or transformed until its copy is
+   complete and its producer dependency is available.
+5. Once the source read has completed, release the source-read protection and
+   the source Pixmap/storage reference held for that read. The live Window
+   backing may then accept later writes. The color transform consumes only the
+   private snapshot and must never sample the live mutable backing Pixmap.
+6. Publish the resulting Surface generation only after the transform has
+   completed and its output producer dependency is available. The private
+   snapshot remains immutable until the transform releases it.
+
+The source is protected only for the snapshot-read interval, not for the
+entire color-transform interval. This is the key concurrency boundary:
+client or server-mediated writes may continue to update the live source while
+a transform is running, because that transform reads a different,
+server-owned immutable snapshot. Holding the source Pixmap reference protects
+its lifetime but does not, by itself, prevent concurrent modification.
+
+**Writes arriving during snapshot or transform work.** A write submitted
+after the snapshot-copy command has been ordered belongs to a later dirty
+serial and MUST NOT modify the snapshot already in flight. Its notification
+is accumulated for a subsequent snapshot. Multiple later writes may be
+coalesced; the next snapshot captures the latest complete source state after
+all corresponding writer dependencies have been established. A Damage callback
+must not restart, mutate, or append into an already queued snapshot or a
+transform consuming that snapshot.
+
+The initial profile SHOULD serialize transforms per Surface: at most one
+transform job is active for a Surface, while source writes continue normally.
+Dirty indications received during that job are coalesced and cause a new
+snapshot after the current transform has completed. This bounds private
+snapshot memory and ensures public generations are announced in source
+revision order without requiring out-of-order completion reconciliation.
+Serialization applies to transform jobs, not to client writes or to the
+source-read interval. A later profile may allow concurrent transforms only
+if it preserves source-revision ordering, discards stale unacquired results
+safely, and never announces an older source revision after a newer one.
+
+An acquired generation remains immutable until its lease is safely released,
+regardless of later source revisions, Window changes, or Context destruction.
+An unacquired completed generation may be superseded according to the
+generation-retirement rules. Replacing the Window backing Pixmap or its
+physical storage creates a new storage generation; the old storage record
+remains in DRAINING until every accepted snapshot read against it has
+completed. A transform that already owns a private snapshot does not need to
+retain the old live source storage.
+
+**Two-sided synchronization.** For a source writer queue W and snapshot queue
+S, correctness requires both directions:
+
+- prior-write dependency: S must wait for all W writes included in the
+  selected source revision before reading the backing;
+- later-write exclusion: every subsequent W write to that same backing must
+  wait until S has completed its read.
+
+An acquire fence provides only the first direction. A Pixmap reference,
+Damage notification, XACE access check, or storage-record refcount provides
+neither GPU ordering nor later-write exclusion. A same-queue command sequence
+or a synchronous software copy may provide both. A cross-queue implementation
+must provide explicit dependencies in both directions, or use a proven
+synchronous fallback. If neither can be established, the affected Surface
+source path is unsupported and must not be advertised as available.
+
+**Modesetting DRI2 PRIME application.** The current Xserver
+`feature/hdr-color-management` audit at
+`6c73a1d1bea22690c9c39db16de43a8fbc04df1a` confirms that the
+modesetting `ms_dri2_copy_region2()` path can queue a FrontLeft CopyArea
+against a secondary-screen shared-Pixmap alias. The generic DRI2 copy path
+reports Damage after the DDX callback returns, but the callback currently
+queues the GLAMOR operation without exporting a writer fence. The source
+Damage report therefore cannot be treated as proof that the secondary queue
+has submitted or completed the write.
+
+For this path, the required candidate ordering is:
+
+1. Before queuing a new secondary FrontLeft write, enqueue a wait for the last
+   primary snapshot-read completion dependency associated with that backing.
+2. Queue the CopyArea write to the secondary shared alias.
+3. Before returning from `ms_dri2_copy_region2()`, submit/flush the relevant
+   secondary GLAMOR context and export a writer fence for that write. The
+   subsequent Damage notification can then mark a new dirty revision whose
+   snapshot waits on that writer fence.
+4. Queue the primary snapshot read after the writer fence. When the source
+   read completes, export/retain its completion dependency for the next
+   secondary FrontLeft write.
+5. Keep the storage record and both fence dependencies alive across alias
+   replacement and teardown until the associated read/write operations have
+   retired.
+
+This is deliberately scoped to the audited modesetting DRI2 PRIME
+CopyRegion2 writer path. The current source comment mentions a flush-callback
+chain, but GLX-internal callers invoke DRI2CopyRegion directly and do not
+guarantee a client-output flush. A global OS FlushCallback therefore cannot
+be the sole correctness boundary. If batching is desired, it needs a separate
+writer-submission boundary proven to cover every caller.
+
+The DRI2 CopyRegion2 callback has no error return. Failure to allocate
+tracking state or establish either fence direction must therefore be handled
+inside the DDX path: use a proven synchronous ordering fallback, or ensure
+that the Surface capability was never admitted / is suspended before an
+unsynchronized write can overlap an active snapshot. It is not sufficient to
+continue the copy, report Damage, and silently drop the Surface update.
+This path remains unsupported until the producer fence, reverse wait, failure
+handling, and all relevant FrontLeft writers are implemented and tested.
+
+Other DDX, EXA, video, DRI3, GLX, and vendor-private writer paths remain
+subject to the same two-sided requirement. The direct-writer admission hooks
+in §3.2.7 prevent new client-visible writable exports while storage is
+PROTECTED; they do not replace the ordering contract for server-mediated
+writes or shared aliases.
+
+This section refines the provisional source-revision and storage-record
+proposals above. It does not assign wire fields, opcodes, or public revision
+identifiers and does not authorize an Xserver implementation before the
+backend capability and lifecycle requirements are satisfied.
+
 ### 3.3. Output Color Capabilities
 
 Output Color Capabilities describe what a display output can support and
