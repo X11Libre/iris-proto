@@ -2583,15 +2583,17 @@ FrontLeft alias. For an IRIS FP16 Surface, this internal copy is subject to
 the same CopyArea restrictions as a client-visible request: the source and
 destination must have identical Pixel Format and Image Description, the
 effective operation must be `GXcopy`, and the plane mask must cover the full
-pixel. The DRI2 back buffer must therefore carry or inherit the Surface's
-Image Description; equal depth/bpp alone is insufficient.
+pixel. The DRI2 back buffer must therefore be explicitly associated by the
+server with the same Image Description as the Surface; do not infer this
+association from the Window's Visual or from equal depth/bpp alone.
   
 In the inspected modesetting implementation, `ms_dri2_create_buffer2()`
 has the required association point: it receives the original Window drawable,
 the DRI2 attachment and format, and allocates the back-buffer Pixmap on the
-secondary Screen. For an active IRIS Surface it must attach a reference to
-the Surface's Image Description (and verify compatible Pixel Format) to that
-new Pixmap before exporting the buffer. If the DDX cannot create a correctly
+secondary Screen. For an active IRIS Surface it must explicitly associate a reference
+to the Surface's Image Description (and verify compatible Pixel Format) with
+that new Pixmap before exporting the buffer. This is an explicit per-buffer
+association, not implicit inheritance from the Window or Visual. If the DDX cannot create a correctly
 typed backing, it must fail buffer creation rather than export an untyped
 buffer that can later be copied into the Surface. This keeps the Image
 Description association server-managed and avoids adding fields to the
