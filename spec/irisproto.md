@@ -2426,14 +2426,20 @@ DRM handles, EGL objects, sync-file FDs, or driver-specific identifiers in
 the IRIS wire protocol.
 
 **Synchronous correctness baseline.** The initial implementation MAY use
-the existing `glamor_finish()` primitive instead of native-fence transport:
+the existing `glamor_finish()` primitive instead of native-fence transport,
+but only for a backing that is currently protected by an active IRIS Surface.
+It must not add unconditional `glFinish()` calls to ordinary DRI2 traffic:
 
-- Before a secondary-context writer modifies a backing that may still be
-  sampled by a primary-context snapshot read, finish the primary GLAMOR
-  context. This retires the snapshot read before the write is queued.
+- Before a secondary-context writer modifies a protected backing that may
+  still be sampled by a primary-context snapshot read, finish the primary
+  GLAMOR context. This retires the snapshot read before the write is queued.
 - Queue the secondary-context CopyArea operation, then finish the secondary
   GLAMOR context before the DRI2 callback returns. This ensures that the
   writer is complete before a later primary-context snapshot can read it.
+- Every writer path admitted for that protected backing must participate in
+  the same rule. A path that cannot be intercepted or ordered makes that
+  backing ineligible for Surface publication; DRI2-only coverage must not be
+  presented as general Pixmap write exclusion.
 - This is deliberately blocking and may reduce throughput, but it supplies
   both dependency directions without relying on an OS FlushCallback or on
   client-output flushing. The native-fence path can replace each blocking
