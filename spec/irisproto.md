@@ -2612,6 +2612,33 @@ association alive across public resource-ID invalidation. The independently
 allocated DRI2 back buffer must take its own reference to the same
 Image Description at buffer creation and release it with the Pixmap.
 
+  
+**DRI2 buffer epoch and invalidation.** The inspected modesetting
+`ms_dri2_buffer_private_rec` already has a reference count and retains its
+Pixmap until the final buffer/swap-event reference is released. It can also
+retain a reference to the IRIS Surface incarnation and the Surface epoch
+captured when the DRI2 buffer is created. On unmap, redirect-owner loss,
+reparenting, resize, context revocation, or backing replacement, the old
+epoch must stop accepting new DRI2 writes. The DRI2 drawable's cached buffers
+must be invalidated before a new epoch is admitted.
+
+The generic DRI2 implementation already tracks `needInvalidate` and
+dispatches per-client invalidation callbacks through
+`DRI2InvalidateDrawable()`; `DRI2InvalidateDrawableAll()` handles all
+Windows sharing a backing Pixmap but is currently file-local. If IRIS needs
+to trigger this on a Surface epoch transition, expose a narrow invalidation
+entry point or integrate the transition into an existing DRI2 lifecycle
+hook. Do not add fields to `DRI2ScreenRec` solely for this purpose.
+
+The DDX buffer private must validate its captured Surface/epoch before
+CopyRegion2 dispatch. Since the callback returns `void`, stale-buffer
+rejection must happen before the callback can silently drop a copy and
+return protocol success; otherwise the Surface must remain suspended until
+the old buffer set has been invalidated. Outstanding swap-event references
+may keep the DDX buffer private alive after invalidation, so its Surface and
+Image Description references are released only when its private refcount
+reaches zero.
+
 ### 3.3. Output Color Capabilities
 
 Output Color Capabilities describe what a display output can support and
