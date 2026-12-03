@@ -1854,7 +1854,7 @@ DDX-specific Pixmap destruction remain implementation-audit items. This is
 a candidate internal attachment strategy, not an ABI or implementation
 decision.
 
-#### 3.2.9.1. DRI2 PRIME writer-path audit (Xserver master 366434b94001037a44f598a2fe084e2be297d524)
+#### 3.2.9.1. DRI2 PRIME writer-path audit (initial master 366434b94001037a44f598a2fe084e2be297d524; revalidated HDR branch 6c73a1d1bea22690c9c39db16de43a8fbc04df1a)
 
 The in-tree writer-path audit narrows the candidate's scope:
 
