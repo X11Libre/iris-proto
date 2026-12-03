@@ -2593,11 +2593,22 @@ new Pixmap before exporting the buffer. If the DDX cannot create a correctly
 typed backing, it must fail buffer creation rather than export an untyped
 buffer that can later be copied into the Surface. This keeps the Image
 Description association server-managed and avoids adding fields to the
-public DRI2 wire buffer structure.
- The generic DRI2
-path must validate this before entering the void-returning DDX CopyRegion2
-callback, or the Surface must not admit that DRI2 path. It must not silently
-publish a generation after an incompatible or dropped copy.
+public DRI2 wire buffer structure. The generic DRI2 path must validate this
+before entering the void-returning DDX CopyRegion2 callback, or the Surface
+must not admit that DRI2 path. It must not silently publish a generation
+after an incompatible or dropped copy.
+
+**Secondary alias metadata ownership.** The inspected
+`PixmapShareToSecondary()` implementation creates a new secondary Pixmap,
+sets `secondary_pixmap->primary_pixmap = primary_pixmap`, and takes a
+reference on the primary Pixmap. It does not clone the primary Pixmap's
+`devPrivates`. Therefore the shared alias must resolve the Surface/Image
+Description association through its referenced `primary_pixmap` (or an
+equivalent refcounted Surface object); it must not copy a raw private pointer
+without taking a reference. The alias's primary-Pixmap reference keeps that
+association alive across public resource-ID invalidation. The independently
+allocated DRI2 back buffer must take its own reference to the same
+Image Description at buffer creation and release it with the Pixmap.
 
 ### 3.3. Output Color Capabilities
 
