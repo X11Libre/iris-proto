@@ -2417,9 +2417,12 @@ as `glamor_egl_wait_fence_fd(screen, fd)` MAY provide the other half:
 
 Native-fence import support is per EGLDisplay and must be probed at runtime.
 The implementation MUST NOT assume that an FD exported by a different
-EGLDisplay or physical GPU can be imported for a server-side wait. The
-sync-file CPU wait is the cross-device fallback. A failed asynchronous wait
-must not silently become an unordered command submission.
+EGLDisplay or physical GPU can be imported for a server-side wait. The sync-file CPU wait is the cross-device fallback for this internal
+server-side source-writer dependency only. It is not a fallback for the
+compositor's public ReleaseBuffer consumer fence: that handoff remains governed
+by §3.2.6 and still requires a verified GPU-side wait before reusing a
+published allocation. A failed asynchronous wait must not silently become an
+unordered command submission.
 
 The helper is an internal GLAMOR/modesetting interface. It does not expose
 DRM handles, EGL objects, sync-file FDs, or driver-specific identifiers in
