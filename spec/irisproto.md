@@ -2582,7 +2582,19 @@ the same CopyArea restrictions as a client-visible request: the source and
 destination must have identical Pixel Format and Image Description, the
 effective operation must be `GXcopy`, and the plane mask must cover the full
 pixel. The DRI2 back buffer must therefore carry or inherit the Surface's
-Image Description; equal depth/bpp alone is insufficient. The generic DRI2
+Image Description; equal depth/bpp alone is insufficient.
+  
+In the inspected modesetting implementation, `ms_dri2_create_buffer2()`
+has the required association point: it receives the original Window drawable,
+the DRI2 attachment and format, and allocates the back-buffer Pixmap on the
+secondary Screen. For an active IRIS Surface it must attach a reference to
+the Surface's Image Description (and verify compatible Pixel Format) to that
+new Pixmap before exporting the buffer. If the DDX cannot create a correctly
+typed backing, it must fail buffer creation rather than export an untyped
+buffer that can later be copied into the Surface. This keeps the Image
+Description association server-managed and avoids adding fields to the
+public DRI2 wire buffer structure.
+ The generic DRI2
 path must validate this before entering the void-returning DDX CopyRegion2
 callback, or the Surface must not admit that DRI2 path. It must not silently
 publish a generation after an incompatible or dropped copy.
