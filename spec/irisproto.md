@@ -2538,6 +2538,42 @@ only if the implementation moves either operation to another context/queue.
 
 This is an implementation-path audit, not a wire-ABI decision.
 
+
+### 3.2.9.7. Modesetting PRIME dirty-update path
+
+The additional modesetting `redisplay_dirty()` path was inspected because it
+also updates shared Pixmap storage:
+
+- It calls `PixmapSyncDirtyHelper(dirty)` on the primary screen's dirty
+  update path.
+- For a non-GPU primary screen using GLAMOR GBM, it then calls
+  `ms->glamor.finish(screen)` before allowing the secondary to process the
+  damage. The source comment explicitly states that this copy must complete
+  before the secondary starts copying to its own framebuffer.
+- The shared-Pixmap damage notification schedules secondary presentation on
+  vblank; it does not itself write the primary backing.
+
+For an IRIS snapshot read queued on the same primary GLAMOR context, the
+`PixmapSyncDirtyHelper()` copy and snapshot read are ordered by normal
+command insertion order. The existing `glamor_finish()` additionally
+ensures the dirty copy has completed before the secondary consumes the
+shared Pixmap. This is not the reverse cross-context writer described in
+§3.2.9.5.
+
+The resulting initial writer-path matrix is:
+
+| Writer path | Relation to primary snapshot queue | Initial Surface treatment |
+|---|---|---|
+| DIX GC / supported Render operations on the same Screen | Same primary GLAMOR context | Queue ordering; unsupported FP16 operations remain rejected |
+| Present CopyArea to a redirected Window | Same primary GLAMOR context | Queue ordering; ordinary CopyArea is not an FP16-preserving Present operation |
+| modesetting `redisplay_dirty()` primary-to-shared copy | Same primary GLAMOR context; existing finish before secondary consumption | Queue ordering; retain existing finish |
+| modesetting DRI2 FrontLeft PRIME CopyRegion2 write | Secondary GLAMOR context writes shared alias | Two-sided synchronization required |
+| DRI2/Present pageflip or backing exchange | Rejected for the initial Composite-redirected Window profile | Unsupported |
+| DRI3 direct writers, EXA, video, vendor-private paths | Not established by this audit | Unsupported until individually ordered/admitted |
+
+This matrix is limited to the inspected modesetting PRIME/Present paths and
+does not claim that every possible DDX or writer has been audited.
+
 ### 3.3. Output Color Capabilities
 
 Output Color Capabilities describe what a display output can support and
