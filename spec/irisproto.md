@@ -2017,8 +2017,36 @@ ordinary PRIME consumes the FD only on successful import, while the reverse
 path consumes it on both success and failure. A generic cleanup that closes
 on every failed `SetSharedPixmapBacking()` would double-close the reverse
 path; one that assumes every DDX consumes on failure leaks the ordinary-PRIME
-FD. Fix the contract or normalize ownership in the modesetting wrapper, then
-test each failure point (including the GBM allocation/import failures) in
+FD.
+
+A further DIX ordering issue makes the exported handle leak possible before
+`SetSharedPixmapBacking()` is called at all. `PixmapShareToSecondary()`
+currently calls `primary->SharePixmapBacking()` first, which returns the
+exported handle, and only afterwards calls `secondary->CreatePixmap()`.
+If Pixmap allocation fails, the function returns through the NULL/invalid
+Pixmap path without any callback that can release the already-exported
+handle. The generic API has no separate handle-release callback. The robust
+ordering is to allocate and initialize the secondary Pixmap first, then
+export the handle. The DDX contract must additionally define that
+`SetSharedPixmapBacking()` consumes the handle on both success and failure;
+the modesetting ordinary-PRIME path must be fixed to close it on import
+failure, matching the reverse-PRIME path's consume-on-return behavior.
+
+**Additional GBM import failure allocation leak**
+
+In `drmmode_bo.c:gbm_back_bo_from_fd()`, `bo_priv_t *data` is allocated
+before calling `gbm_back_bo_from_fd_internal()`. If both import attempts
+fail, the function returns NULL without freeing `data`. The same leak
+occurs if an import returns a BO but `gbm_bo_map_or_free()` rejects it:
+that helper destroys the BO before user data has been attached, and the
+allocated `data` is not released. Only the successful path attaches
+`data` through `gbm_bo_set_user_data()`, where the BO destroy callback
+later frees it. All unsuccessful paths must explicitly free `data`, while
+preserving any valid mapping/unmapping state. Tests should inject allocation,
+import, and map failures independently.
+
+Fix the contract or normalize ownership in the modesetting wrapper, then
+test each failure point (including the GBM allocation/import/map failures) in
 both PRIME modes.
 
 **Storage identity and generation**
