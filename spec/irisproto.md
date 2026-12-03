@@ -2362,6 +2362,94 @@ proposals above. It does not assign wire fields, opcodes, or public revision
 identifiers and does not authorize an Xserver implementation before the
 backend capability and lifecycle requirements are satisfied.
 
+
+### 3.2.9.5. GLAMOR native-fence integration and synchronous fallback
+
+The current Xserver GLAMOR implementation provides a usable producer-side
+native-fence export primitive, but it does not yet provide the corresponding
+general destination-context wait operation required by §3.2.9.4.
+
+**Existing producer-side support.** On
+`feature/hdr-color-management` at
+`6c73a1d1bea22690c9c39db16de43a8fbc04df1a`:
+
+- `glamor_egl_flush_fence_fd()` creates an
+  `EGL_SYNC_NATIVE_FENCE_ANDROID`, calls `glFlush()`, and returns a
+  duplicated sync-file FD. It is enabled when the EGL display advertises
+  `EGL_ANDROID_native_fence_sync` and `EGL_KHR_fence_sync`.
+- `glamor_finish()` makes the screen's GLAMOR context current and calls
+  `glFinish()`. This is an existing synchronous queue-drain primitive.
+- The modesetting module already resolves both functions into its private
+  GLAMOR function table. They are internal module interfaces, not public
+  protocol ABI.
+- The existing DRI3 syncobj implementation can import a sync-file FD into a
+  DRM syncobj timeline and has a CPU-poll fallback. That implementation is
+  tied to the DRI3 syncobj object/point lifecycle; it does not enqueue a wait
+  into an arbitrary GLAMOR rendering context and is not itself the IRIS
+  source-queue synchronization API.
+
+The inspected GLAMOR tree has no general native-fence import plus
+destination-context wait helper. In particular, producer-side fence export
+alone does not satisfy the reverse dependency.
+
+**Candidate asynchronous destination wait.** A server-internal helper such
+as `glamor_egl_wait_fence_fd(screen, fd)` MAY provide the other half:
+
+1. The helper takes ownership of one valid sync-file FD and makes the target
+   screen's GLAMOR EGL context current.
+2. If the EGL display supports
+   `EGL_ANDROID_native_fence_sync`,
+   `EGL_KHR_fence_sync`, and `EGL_KHR_wait_sync`, import the FD as an
+   `EGL_SYNC_NATIVE_FENCE_ANDROID` and enqueue `eglWaitSyncKHR()` in the
+   target context before subsequent GL commands.
+3. Destroy the EGL sync object after the wait has been enqueued. The wait
+   orders later commands in that context; it does not require the CPU to wait
+   for the fence to signal.
+4. If the extension set is unavailable, the import fails, or the server-side
+   wait fails, fall back to waiting for the sync-file FD on the CPU before
+   returning. Retry interrupted polling; an error or invalid FD MUST NOT be
+   treated as a completed dependency.
+5. The helper must define and enforce FD ownership on every path. Because a
+   successful EGL native-fence import transfers ownership of its FD to EGL,
+   retain a duplicate for the CPU fallback until the EGL wait has succeeded.
+   Close all owned descriptors and destroy any created EGL sync object on
+   every path.
+
+Native-fence import support is per EGLDisplay and must be probed at runtime.
+The implementation MUST NOT assume that an FD exported by a different
+EGLDisplay or physical GPU can be imported for a server-side wait. The
+sync-file CPU wait is the cross-device fallback. A failed asynchronous wait
+must not silently become an unordered command submission.
+
+The helper is an internal GLAMOR/modesetting interface. It does not expose
+DRM handles, EGL objects, sync-file FDs, or driver-specific identifiers in
+the IRIS wire protocol.
+
+**Synchronous correctness baseline.** The initial implementation MAY use
+the existing `glamor_finish()` primitive instead of native-fence transport:
+
+- Before a secondary-context writer modifies a backing that may still be
+  sampled by a primary-context snapshot read, finish the primary GLAMOR
+  context. This retires the snapshot read before the write is queued.
+- Queue the secondary-context CopyArea operation, then finish the secondary
+  GLAMOR context before the DRI2 callback returns. This ensures that the
+  writer is complete before a later primary-context snapshot can read it.
+- This is deliberately blocking and may reduce throughput, but it supplies
+  both dependency directions without relying on an OS FlushCallback or on
+  client-output flushing. The native-fence path can replace each blocking
+  boundary only after its ordering and failure semantics are proven.
+
+The modesetting DRI2 `CopyRegion2` callback returns `void`. If a required
+wait cannot be established, the implementation must use the synchronous
+fallback before allowing the copy to proceed, or keep the affected Surface
+capability disabled. It must not continue an unsynchronized copy and report
+Damage as though the source revision were safely captured.
+
+This section records implementation feasibility and a conservative backend
+strategy only. It does not authorize a wire-ABI change or claim that the
+current Xserver implements either the asynchronous wait helper or the
+synchronous Surface ordering hooks.
+
 ### 3.3. Output Color Capabilities
 
 Output Color Capabilities describe what a display output can support and
