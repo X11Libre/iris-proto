@@ -2445,6 +2445,22 @@ It must not add unconditional `glFinish()` calls to ordinary DRI2 traffic:
   client-output flushing. The native-fence path can replace each blocking
   boundary only after its ordering and failure semantics are proven.
 
+  
+**Modesetting DRI2 call-site mapping.** The current DRI2 call chain provides
+the screen identities needed for the conservative fallback on its FrontLeft
+PRIME path. Generic `dri2_copy_region()` invokes the secondary screen's
+`CopyRegion2` callback while passing the original primary-screen drawable.
+When the destination is FrontLeft and the drawable belongs to another screen,
+`ms_dri2_copy_region2()` calls `DRI2UpdatePrime()`; that returns the
+secondary alias created by `PixmapShareToSecondary()`. The callback therefore
+has both the primary screen (`drawable->pScreen`) and secondary screen
+(`screen`), as well as the shared destination alias. For an active Surface
+on that Window, the primary context can be drained before writing the alias,
+and the secondary context can be drained after queuing CopyArea. This mapping
+is specific to the audited FrontLeft PRIME branch; it does not prove that
+other DRI2 attachments, page-flip paths, DRI3, EXA, video, or vendor-private
+writers obey the same contract.
+
 The modesetting DRI2 `CopyRegion2` callback returns `void`. If a required
 wait cannot be established, the implementation must use the synchronous
 fallback before allowing the copy to proceed, or keep the affected Surface
