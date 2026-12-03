@@ -2574,6 +2574,19 @@ The resulting initial writer-path matrix is:
 This matrix is limited to the inspected modesetting PRIME/Present paths and
 does not claim that every possible DDX or writer has been audited.
 
+**DRI2 copy format/description admission.** The audited
+`ms_dri2_copy_region2()` path implements the FrontLeft update by creating a
+scratch GC and issuing `CopyArea` from the DRI2 source buffer to the shared
+FrontLeft alias. For an IRIS FP16 Surface, this internal copy is subject to
+the same CopyArea restrictions as a client-visible request: the source and
+destination must have identical Pixel Format and Image Description, the
+effective operation must be `GXcopy`, and the plane mask must cover the full
+pixel. The DRI2 back buffer must therefore carry or inherit the Surface's
+Image Description; equal depth/bpp alone is insufficient. The generic DRI2
+path must validate this before entering the void-returning DDX CopyRegion2
+callback, or the Surface must not admit that DRI2 path. It must not silently
+publish a generation after an incompatible or dropped copy.
+
 ### 3.3. Output Color Capabilities
 
 Output Color Capabilities describe what a display output can support and
