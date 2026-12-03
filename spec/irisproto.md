@@ -1956,16 +1956,44 @@ as a side effect of dropping the DRI2 owner reference.
 
 **Drawable teardown and shared-backing detach**
 
-`DRI2DestroyDrawable()` currently destroys the cached primary sharing
-reference and secondary Pixmap, then destroys the current redirect Pixmap
-after disabling its scanout. Unlike the stale-alias path and RandR's
-`rrDestroySharedPixmap()`, this DRI2 teardown path does not explicitly call
-`PixmapUnshareSecondaryPixmap()` before destroying the secondary Pixmap.
-The exact modesetting/GLAMOR `DestroyPixmap` semantics for an imported shared
-backing must be checked before deciding whether this is safe or whether an
-explicit `SetSharedPixmapBacking(..., -1)` detach is required. Do not blindly
-add that call: reverse-PRIME and ordinary PRIME modes have different
-`SetSharedPixmapBacking` handling and must both be verified.
+A fresh audit of Xserver master
+`65f586fd00ef2056f84e8747ec20bd41ba129d48` confirms that the missing
+`PixmapUnshareSecondaryPixmap()` call in DRI2 drawable teardown leaks the
+ordinary-PRIME modesetting backing BO:
+
+- The DRI2 drawable-resource cleanup destroys the cached primary sharing
+  reference and secondary Pixmap, but does not call
+  `PixmapUnshareSecondaryPixmap()` first.
+- In ordinary PRIME, `msSetSharedPixmapBacking(..., -1)` delegates to
+  `drmmode_SetSlaveBO(..., -1, ...)`, which destroys and clears the
+  secondary Pixmap's `msPixmapPriv.backing_bo`.
+- The modesetting Pixmap private record is screen-specific storage with no
+  Pixmap destruction callback that releases `backing_bo`. GLAMOR's
+  `glamor_destroy_pixmap()` destroys its FBO when the Pixmap refcount reaches
+  one and calls `fbDestroyPixmap()`; it does not release the separate
+  modesetting `backing_bo`.
+- The stale-alias DRI2 path and RandR's `rrDestroySharedPixmap()` both call
+  `PixmapUnshareSecondaryPixmap()` before destroying the secondary Pixmap.
+  The DRI2 drawable-resource cleanup does not. Therefore ordinary-PRIME
+  drawable destruction leaves the imported GBM BO reference unreleased.
+
+The teardown path should unshare the secondary Pixmap before destroying it.
+The reverse-PRIME branch also needs a small semantic correction: currently
+`msSetSharedPixmapBacking(..., -1)` falls through to
+`glamor_back_pixmap_from_fd(..., -1, ...)`, which attempts an import with an
+invalid FD and returns failure. The DIX unshare helper ignores that result,
+and the only current call sites destroy the secondary Pixmap immediately
+afterward; GLAMOR's Pixmap destruction then releases its imported FBO/EGLImage
+resources. This is not the ordinary-PRIME BO leak, but the reverse-PRIME
+unshare operation should be made an explicit successful no-op for the
+immediately-destroyed alias, or the API should define a real detach operation.
+Do not attempt to import FD -1.
+
+Add regression coverage for DRI2 drawable teardown in ordinary PRIME (the
+backing BO must be destroyed exactly once), stale-alias replacement, RandR
+shared-Pixmap teardown, and reverse PRIME (no invalid-FD import attempt and
+the GLAMOR backing released by Pixmap destruction). Preserve the distinct
+primary sharing reference and redirect-owner reference accounting.
 
 **Confirmed generic alias-construction failure paths**
 
