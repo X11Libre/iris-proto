@@ -2541,8 +2541,10 @@ This is an implementation-path audit, not a wire-ABI decision.
 
 ### 3.2.9.7. Modesetting PRIME dirty-update path
 
-The additional modesetting `redisplay_dirty()` path was inspected because it
-also updates shared Pixmap storage:
+The modesetting `redisplay_dirty()` path was inspected to distinguish it
+from the DRI2 PRIME storage used by the initial Surface profile. It is the
+independent RandR shared-scanout path described in §3.2.9.1; its
+primary/secondary Pixmap pair is not the DRI2 FrontLeft alias:
 
 - It calls `PixmapSyncDirtyHelper(dirty)` on the primary screen's dirty
   update path.
@@ -2553,12 +2555,12 @@ also updates shared Pixmap storage:
 - The shared-Pixmap damage notification schedules secondary presentation on
   vblank; it does not itself write the primary backing.
 
-For an IRIS snapshot read queued on the same primary GLAMOR context, the
-`PixmapSyncDirtyHelper()` copy and snapshot read are ordered by normal
-command insertion order. The existing `glamor_finish()` additionally
-ensures the dirty copy has completed before the secondary consumes the
-shared Pixmap. This is not the reverse cross-context writer described in
-§3.2.9.5.
+Because this is a separate Pixmap pair, its copy and existing
+`glamor_finish()` do not establish synchronization for the DRI2 Surface
+backing. It remains outside the initial Surface profile and must not be
+conflated with the DRI2 FrontLeft alias. For the DRI2 Surface, the audited
+cross-context writer is the secondary-screen CopyRegion2 path; same-Screen
+GC/Present operations are ordered by their primary GLAMOR queue.
 
 The resulting initial writer-path matrix is:
 
@@ -2566,7 +2568,7 @@ The resulting initial writer-path matrix is:
 |---|---|---|
 | DIX GC / supported Render operations on the same Screen | Same primary GLAMOR context | Queue ordering; unsupported FP16 operations remain rejected |
 | Present CopyArea to a redirected Window | Same primary GLAMOR context | Queue ordering; ordinary CopyArea is not an FP16-preserving Present operation |
-| modesetting `redisplay_dirty()` primary-to-shared copy | Same primary GLAMOR context; existing finish before secondary consumption | Queue ordering; retain existing finish |
+| RandR `redisplay_dirty()` scanout-sharing copy | Separate RandR shared-scanout Pixmap pair, not DRI2 Surface backing | Outside initial Surface profile; do not conflate storage |
 | modesetting DRI2 FrontLeft PRIME CopyRegion2 write | Secondary GLAMOR context writes shared alias | Two-sided synchronization required |
 | DRI2/Present pageflip or backing exchange | Rejected for the initial Composite-redirected Window profile | Unsupported |
 | DRI3 direct writers, EXA, video, vendor-private paths | Not established by this audit | Unsupported until individually ordered/admitted |
