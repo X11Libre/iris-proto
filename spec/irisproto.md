@@ -2625,19 +2625,22 @@ must be invalidated before a new epoch is admitted.
 The generic DRI2 implementation already tracks `needInvalidate` and
 dispatches per-client invalidation callbacks through
 `DRI2InvalidateDrawable()`; `DRI2InvalidateDrawableAll()` handles all
-Windows sharing a backing Pixmap but is currently file-local. If IRIS needs
-to trigger this on a Surface epoch transition, expose a narrow invalidation
-entry point or integrate the transition into an existing DRI2 lifecycle
-hook. Do not add fields to `DRI2ScreenRec` solely for this purpose.
+Windows sharing a backing Pixmap but is currently file-local. On a Surface
+epoch transition, IRIS must trigger this invalidation before admitting writes
+in the new epoch. Expose a narrow internal invalidation entry point or
+integrate the transition into an existing DRI2 lifecycle hook. Do not add
+fields to `DRI2ScreenRec` solely for this purpose.
 
-The DDX buffer private must validate its captured Surface/epoch before
-CopyRegion2 dispatch. Since the callback returns `void`, stale-buffer
-rejection must happen before the callback can silently drop a copy and
-return protocol success; otherwise the Surface must remain suspended until
-the old buffer set has been invalidated. Outstanding swap-event references
-may keep the DDX buffer private alive after invalidation, so its Surface and
-Image Description references are released only when its private refcount
-reaches zero.
+The generic `DRI2CopyRegion()` path looks up the requested source and
+destination attachments in the current drawable buffer array and returns
+`BadValue` if either buffer is absent. Thus synchronous DRI2 buffer
+invalidation prevents a stale attachment from reaching the void-returning
+DDX CopyRegion2 callback. The DDX buffer private should still retain its
+captured Surface/epoch as a defensive check; it must never silently copy a
+buffer from an old epoch into a new Surface generation. Outstanding
+swap-event references may keep the DDX buffer private alive after client
+invalidation, so its Surface and Image Description references are released
+only when its private refcount reaches zero.
 
 ### 3.3. Output Color Capabilities
 
