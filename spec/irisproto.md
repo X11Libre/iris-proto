@@ -2023,11 +2023,12 @@ A further DIX ordering issue makes the exported handle leak possible before
 `SetSharedPixmapBacking()` is called at all. `PixmapShareToSecondary()`
 currently calls `primary->SharePixmapBacking()` first, which returns the
 exported handle, and only afterwards calls `secondary->CreatePixmap()`.
-If Pixmap allocation fails, the function returns through the NULL/invalid
-Pixmap path without any callback that can release the already-exported
-handle. The generic API has no separate handle-release callback. The robust
-ordering is to allocate and initialize the secondary Pixmap first, then
-export the handle. The DDX contract must additionally define that
+If Pixmap allocation fails, the current code does not check the NULL result
+before passing it to `ModifyPixmapHeader()`; it can dereference the NULL
+Pixmap, and there is no handle-release callback to clean up the already
+exported handle on a corrected early-return path. The robust ordering is to
+allocate and initialize the secondary Pixmap first, then export the handle.
+The DDX contract must additionally define that
 `SetSharedPixmapBacking()` consumes the handle on both success and failure;
 the modesetting ordinary-PRIME path must be fixed to close it on import
 failure, matching the reverse-PRIME path's consume-on-return behavior.
