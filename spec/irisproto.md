@@ -2461,6 +2461,18 @@ is specific to the audited FrontLeft PRIME branch; it does not prove that
 other DRI2 attachments, page-flip paths, DRI3, EXA, video, or vendor-private
 writers obey the same contract.
 
+**Page-flip exclusion for redirected Windows.** The inspected modesetting
+DRI2 path selects page flipping only when `can_flip()` succeeds. That path
+requires `DRI2CanFlip(draw)`, which in turn requires the Window to use the
+screen's root Pixmap and to cover the root exactly. A Composite-redirected
+Window with its own redirected backing Pixmap does not meet that condition;
+its DRI2 front-buffer update therefore follows the CopyRegion2/blit path
+rather than the full-screen page-flip path. This is useful evidence for the
+initial redirected-Window profile, but it does not cover root-window
+publication or other DDX/DRI3 writers. Root-window Surfaces and any path that
+can replace the source backing by exchange/flip remain unsupported until
+their storage-generation and write-ordering behavior is specified.
+
 The modesetting DRI2 `CopyRegion2` callback returns `void`. If a required
 wait cannot be established, the implementation must use the synchronous
 fallback before allowing the copy to proceed, or keep the affected Surface
