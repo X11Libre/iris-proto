@@ -2497,6 +2497,47 @@ strategy only. It does not authorize a wire-ABI change or claim that the
 current Xserver implements either the asynchronous wait helper or the
 synchronous Surface ordering hooks.
 
+
+### 3.2.9.6. Present copy ordering for redirected Windows
+
+The audited Present copy path is a same-Screen writer and therefore has
+different synchronization requirements from the DRI2 PRIME secondary-context
+writer described in §3.2.9.5.
+
+- Generic `present_copy_region()` performs the update with `CopyArea` into
+  the target Window drawable. The operation and a subsequently queued IRIS
+  source-snapshot read use the same Screen's GC/GLAMOR context. Their command
+  insertion order therefore supplies the writer-before-snapshot dependency;
+  the snapshot read must be queued after the Present CopyArea operation.
+- For DRI3 explicitly synchronized Present, `present_execute_wait()`
+  defers the copy until the acquire syncobj point is signalled. After
+  `present_copy_region()`, `present_execute_copy()` calls the driver's
+  `flush_fenced` hook and imports the returned sync-file FD into the
+  client's release syncobj. This is the client's release dependency, not an
+  IRIS-owned source-revision token.
+- The modesetting `ms_present_flush_fenced()` exports a sync-file FD using
+  the existing `glamor_egl_flush_fence_fd()`. If export is unavailable or
+  fails, it calls `glamor_finish()` before returning `-1`, which means
+  the copy has already completed. This confirms an existing producer-fence
+  plus synchronous-fallback pattern, but does not add a generic EGL
+  destination-context wait helper.
+- The generic Present flip check explicitly rejects a Composite-redirected
+  Window when its `GetWindowPixmap()` is neither the screen Pixmap nor the
+  current/pending Present flip Pixmap. Thus the initial redirected-Window
+  Surface profile follows the CopyArea path rather than a Present pageflip
+  or backing-Pixmap exchange path. Root/unredirected Window presentation is
+  outside this profile.
+
+The ordinary Present CopyArea fallback does not preserve FP16 Image
+Description semantics. It MUST NOT be used to update an IRIS FP16 Surface.
+Present to such a Window remains unsupported until an IRIS-aware Present
+copy operation is defined. Once such an operation exists, if it queues its
+source read/write work on the same Screen GLAMOR context as the IRIS snapshot
+read, normal queue ordering is sufficient; a cross-context fence is needed
+only if the implementation moves either operation to another context/queue.
+
+This is an implementation-path audit, not a wire-ABI decision.
+
 ### 3.3. Output Color Capabilities
 
 Output Color Capabilities describe what a display output can support and
