@@ -2461,6 +2461,19 @@ is specific to the audited FrontLeft PRIME branch; it does not prove that
 other DRI2 attachments, page-flip paths, DRI3, EXA, video, or vendor-private
 writers obey the same contract.
 
+**Primary/secondary DDX capability gate.** The fact that the DRI2 callback
+has both Screen pointers does not prove that both screens expose a GLAMOR
+queue-drain operation. The inspected `ms->glamor.finish` pointer belongs to
+the modesetting screen's private module table. The synchronous baseline is
+therefore valid only when both the primary source screen and secondary writer
+screen expose a supported queue-drain operation for their respective
+contexts. A mixed-DDX PRIME configuration must not call the secondary
+screen's GLAMOR function on a primary Screen that has no GLAMOR context.
+Until a generic, validated per-Screen synchronization hook exists, the
+initial Surface capability must be rejected when either side cannot provide
+the required operation. This intentionally keeps proprietary or otherwise
+unrecognized DDX drivers outside the HDR path without changing their ABI.
+
 **Page-flip exclusion for redirected Windows.** The inspected modesetting
 DRI2 path selects page flipping only when `can_flip()` succeeds. That path
 requires `DRI2CanFlip(draw)`, which in turn requires the Window to use the
