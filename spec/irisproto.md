@@ -148,10 +148,31 @@ has three independent semantic components:
    such as "gamma" or "HDR" alone are insufficient.
 3. **Component code range:** an explicit definition of how stored component
    code values map to the transfer function's input domain. This is distinct
-   from pixmap bit depth, channel layout, and packing. The protocol must
-   define full-range and any supported restricted-range encodings, including
-   treatment of values outside the nominal range. A server must not infer
-   the range from a display or implementation default.
+   from pixmap bit depth, channel layout, and packing. The protocol defines
+   Full Range and RGB Studio-Swing Restricted Range as follows:
+   - For Full Range, an unsigned UNORM component of width `n` bits and
+     integer code `c` maps to `x = c / (2^n - 1)`. RGB channels may have
+     different widths in this mode.
+   - Restricted Range is valid only for RGB with equal R, G, and B widths
+     `n >= 8`. With `s = 2^(n - 8)`, nominal black is `16*s`, nominal
+     white is `235*s`, and the transfer input is
+     `x = (c - 16*s) / (219*s)`. Unequal widths or widths below 8 bits
+     make this description invalid. YCbCr and chroma-range encodings are
+     outside this RGB model.
+   Range normalization is affine and does not clamp to nominal black or
+   white. Thus Restricted Range may produce values below 0 or above 1.
+   Transfer decoding defines their subsequent treatment:
+   - Linear preserves the values.
+   - sRGB uses the extended piecewise decoding function for all real inputs:
+     `x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055)^2.4`.
+   - PQ clamps the normalized input to [0, 1] immediately before the
+     ST 2084 EOTF; superblack maps to 0 cd/m² and superwhite to 10,000 cd/m².
+   - Any future transfer function must define out-of-[0,1] behavior before
+     it can be used with Restricted Range. Undefined combinations are
+     rejected, not silently clamped or reinterpreted.
+   The range applies only to RGB color components. Alpha is independent and
+   uses its own full representable UNORM range. A server must not infer the
+   RGB range from output state or an implementation default.
 
 These three components describe different aspects of the source encoding:
 colorimetry defines the relationship between RGB components and tristimulus
