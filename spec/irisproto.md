@@ -165,7 +165,11 @@ The transfer-function output domain must be explicit:
 - **Relative-light:** decoding produces linear component values on a
   normalized scale relative to the encoding's reference white. sRGB is an
   example. The reference white's chromaticity is part of colorimetry, but
-  its mapping to a physical display luminance is a rendering decision.
+  its mapping to a physical display luminance is a rendering decision. That
+  mapping is supplied by rendering policy, not stored as a per-image
+  luminance multiplier in the Image Description; the same relative-light
+  encoding therefore remains independent of session and output luminance
+  policy.
   An Image Description must not imply that sRGB white has one universal
   luminance in cd/m².
 - **Absolute display-referred:** SMPTE ST 2084 (PQ) defines an EOTF whose
