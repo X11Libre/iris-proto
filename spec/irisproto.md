@@ -779,9 +779,9 @@ work. Numeric identifier reuse, if any identifier is assigned by the eventual
 protocol, must not redirect an existing generation or consumer to a new
 object.
 
-**Provisional handoff model (not a frozen wire ABI).** The leading protocol
-design is a two-phase handoff carried by IRIS, without changing the existing
-Composite or Present wire protocols:
+**Owner-approved v1 handoff architecture (wire ABI not frozen).** The
+approved architecture uses a two-phase handoff carried by IRIS, without
+changing the existing Composite or Present wire protocols:
 
 1. A `BufferReady` notification announces an immutable generation and
    carries no file descriptors. It may be delivered as an X Generic Event
@@ -850,8 +850,16 @@ FDs.
 that context creation and acquisition of the compositor claim are one atomic
 operation. The owner also states the intended Xinerama model: a logical
 Xinerama screen should behave as one large screen. Detailed Xinerama server
-plumbing is deferred. The remaining identity and authorization details below
-are the preferred proposal, not yet fully approved or wire-frozen.
+plumbing is deferred. The owner has additionally approved the v1 two-phase
+handoff architecture: Context, Surface, Generation, Lease, and physical-buffer
+lifetimes are separate; generations are announced without FDs, acquired
+explicitly with a producer fence, and released with a consumer fence or
+explicit NO_USE. Disconnect and failed synchronization quarantine outstanding
+allocations. This approval does not freeze request names, opcodes, events,
+wire layouts, error values, or descriptor encoding. The exact wire ABI remains
+subject to a separate protocol review. See
+metux/wormhole-0 decision
+decisions/2026-12-09--iris-two-phase-buffer-handoff-v1-architecture.md.
 
 Use a client-owned **Compositor Context resource** as the public authority
 handle, but do not create a separate public XID for each Surface or content
