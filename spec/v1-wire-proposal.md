@@ -320,23 +320,39 @@ it does not create another X resource namespace. Re-subscribing the same
 Window creates a new token. The Context epoch changes whenever the Context is
 recreated, even if the client reuses its XID.
 
-The screen-wide Context claim is the exclusive compositor authority boundary.
-The exact server-side authorization policy for granting that claim remains
-open. The per-Window Composite manual-redirection-owner check is the current
-candidate security rule and must be revalidated at acquisition as well as
-subscription. IRIS must not create, change or remove Composite redirection.
-The `_NET_WM_CM_Sn` selection may help compositor discovery but is not server
-authorization.
+The screen-wide Context claim is the exclusive compositor authority
+boundary. Its authorization policy is owner-approved: the creating client
+must own manual Composite redirection of the logical screen's root
+subwindows. When Composite Xinerama routing is active, it must own manual
+subwindow redirection on every physical root participating in that logical
+screen. If PanoramiX is active without Composite multi-screen routing, the
+server fails closed. Context creation and the logical-screen claim are
+atomic; a missing owner on any required root must not leave a Context resource
+or partial claim behind.
 
-V1 does not support the Composite PanoramiX/Xinerama multi-ScreenRec path.
-QueryScreenCapabilities must report that handoff as unsupported when that
-path is active. Ordinary multiple RandR outputs on one ScreenRec remain one
-shared output-independent Surface. The exact future multi-screen bundle model
-is outside v1.
+Voluntary root unredirect, destruction of the owning Composite redirect
+resource, or client disconnect immediately releases the Context claim.
+Already-issued Leases retain their independent quarantine/release lifetime.
+Every Surface additionally requires manual Composite redirection ownership
+for its exact Window, checked at subscription and revalidated together with
+root ownership before acquisition. IRIS never creates, changes or removes
+Composite redirection. PID, process name, Window properties,
+`_NET_WM_CM_Sn`, and generic XSecurity trust are not authorization.
+
+The v1 multi-screen rule is therefore conditional rather than categorically
+unsupported: the handoff may be advertised only when Composite Xinerama
+routing is active and the compositor owns every participating physical root.
+Otherwise the server reports the handoff as unsupported and rejects Context
+creation. The logical-screen Context remains one exclusive claim; this
+paragraph does not freeze the exact QueryScreenCapabilities root-to-ScreenRec
+mapping or the future multi-screen bundle model, which remain explicit wire
+review decisions. Ordinary multiple RandR outputs on one ScreenRec remain
+one shared output-independent Surface.
 
 UnsubscribeWindow is recommended as a v1 operation. Context is screen-wide;
 requiring DestroyContext to stop one Window would unnecessarily revoke every
-other subscription and release the exclusive screen claim.
+other subscription and release the exclusive screen claim. Its final
+inclusion in the v1 request set remains an explicit wire review decision.
 
 ### 6.2 Generation notification
 
