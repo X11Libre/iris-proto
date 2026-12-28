@@ -557,7 +557,11 @@ resource quotas, plane/object limits and event backpressure remain open.
 ## 10. Required review decisions before wire-schema work
 
 The following must be resolved explicitly before assigning opcodes or writing
-generated protocol definitions:
+generated protocol definitions.
+
+The compositor authorization policy in §11.3 was explicitly owner-approved
+on 2026-12-27 and is no longer an open review gate. Its server implementation
+is tracked in X11Libre/xserver#4572.
 
 1. Final extension/version policy and exact QueryVersion behavior, including
    the pre-stable IRIS extension-name collision audit.
@@ -567,22 +571,20 @@ generated protocol definitions:
    profile, its authorization, transaction completion and generation semantics.
 4. Static metadata wire fields, zero/unknown semantics, range rules and
    consistency with the committed output EOTF.
-5. Compositor-role authorization and the per-Window Composite manual-owner
-   check.
-6. Attach failure acknowledgement/tombstone semantics and exact
+5. Attach failure acknowledgement/tombstone semantics and exact
    CancelPresentFrameMetadata behavior.
-7. CARD64 Context epoch, Surface token, Generation and Lease encodings,
+6. CARD64 Context epoch, Surface token, Generation and Lease encodings,
    event masks, coalescing and ordering.
-8. V1 PanoramiX/Xinerama unsupported reporting and exact root-to-ScreenRec
+7. V1 PanoramiX/Xinerama unsupported reporting and exact root-to-ScreenRec
    behavior.
-9. FD-bearing request/reply schema, descriptor order/count, limits, Go
+8. FD-bearing request/reply schema, descriptor order/count, limits, Go
    binding behavior and DRI3-compatible transport ownership rules.
-10. Confirmation that the selected Xtrans connection supports the established
-    DRI3 FD send/receive contract; no HDR-specific framing or transport API.
-11. Core versus extension error mapping, precedence, validation order,
+9. Confirmation that the selected Xtrans connection supports the established
+   DRI3 FD send/receive contract; no HDR-specific framing or transport API.
+10. Core versus extension error mapping, precedence, validation order,
     quotas and event backpressure.
-12. Inclusion of UnsubscribeWindow in the v1 request set.
-13. Which Image Description and Pixel Format features are mandatory in the
+11. Inclusion of UnsubscribeWindow in the v1 request set.
+12. Which Image Description and Pixel Format features are mandatory in the
     first stable IRIS version versus later optional feature groups.
 
 After these decisions, the next deliverable should be a machine-readable
