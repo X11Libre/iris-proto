@@ -106,11 +106,15 @@ operation set and encoding are reviewed.
 
 Candidate operation: `QueryScreenCapabilities(root)`.
 
-Capabilities are queried per ordinary ScreenRec, identified by its root
+Capabilities are queried for a logical screen identified by its root
 Window. The reply contains a bounded list of independently versioned feature
 records, not one all-or-nothing HDR bit. Candidate groups are output query,
 output configuration, static Present metadata, compositor buffer handoff and
-later source-description resources.
+later source-description resources. A normal X screen maps to one ScreenRec.
+PanoramiX/Xinerama handoff is an optional v1 feature group, not a v1
+conformance requirement; a server may omit it entirely. Until the complete
+all-screen implementation described in §6.1 exists, a PanoramiX logical
+screen must report compositor handoff as unsupported and reject CreateContext.
 
 Recommendation: encode the list as length-delimited typed records. Each
 record carries a stable feature identifier, feature major/minor version,
@@ -118,12 +122,19 @@ flags and a bounded feature-specific payload; records are four-byte aligned
 with zero padding. Numeric identifiers and exact record header remain open.
 
 Capability is end-to-end and connection-specific. In particular, advertise
-FD handoff only if this ScreenRec/backend is capable and the actual connection
-supports the tested descriptor transport. PanoramiX/Xinerama multi-ScreenRec handoff is conditional: advertise it only
-when Composite Xinerama routing is active and the compositor owns every
-participating physical root. Otherwise report it as unsupported and reject
-Context creation. The exact root-to-ScreenRec capability mapping remains open.
-A server must not expose raw DRM
+FD handoff only if the complete backend is capable and the actual connection
+supports the tested descriptor transport. A future PanoramiX/Xinerama
+handoff implementation must require every participating ScreenRec to support
+the complete feature, and the same compositor must own manual redirection on
+every physical root and every physical Window replica. The logical Surface
+and each Generation are all-screen groups: acquisition and release are
+all-or-nothing, never a successful subset. A failure before any FD
+publication rolls back every member; once any FD may have escaped, the
+entire logical Generation is quarantined. No partial Surface, Generation,
+Lease or presentation may be exposed. Exact capability/root mapping and
+cross-CRTC presentation guarantees remain future review items. A server
+without this complete optional implementation reports handoff unsupported
+and rejects Context creation in PanoramiX mode. A server must not expose raw DRM
 property IDs, FourCC values as color-space identifiers, or kernel-private
 enum values.
 
@@ -342,15 +353,28 @@ root ownership before acquisition. IRIS never creates, changes or removes
 Composite redirection. PID, process name, Window properties,
 `_NET_WM_CM_Sn`, and generic XSecurity trust are not authorization.
 
-The v1 multi-screen rule is therefore conditional rather than categorically
-unsupported: the handoff may be advertised only when Composite Xinerama
-routing is active and the compositor owns every participating physical root.
-Otherwise the server reports the handoff as unsupported and rejects Context
-creation. The logical-screen Context remains one exclusive claim; this
-paragraph does not freeze the exact QueryScreenCapabilities root-to-ScreenRec
-mapping or the future multi-screen bundle model, which remain explicit wire
-review decisions. Ordinary multiple RandR outputs on one ScreenRec remain
-one shared output-independent Surface.
+PanoramiX/Xinerama handoff is optional in v1 and is not required for v1
+conformance. A server may omit it entirely. The current implementation does
+not provide a logical multi-screen Surface/Generation/Lease group, so the
+server must report handoff unsupported and reject Context creation whenever
+PanoramiX is enabled. Aggregated manual redirect ownership on all physical
+roots is necessary but does not make the current single-ScreenRec Surface
+model safe.
+
+If this optional feature is implemented later, it must cover every
+participating physical ScreenRec and every physical replica of the logical
+Window. One logical Surface has one client-visible identity and each logical
+Generation is a deterministic all-screen bundle of physical members.
+Snapshot publication, AcquireBuffer and ReleaseBuffer are all-or-nothing.
+A pre-publication failure rolls back every reservation; if any FD may have
+escaped, the entire logical Generation is quarantined. No partial member set
+may be advertised, acquired or presented. Per-Screen output transforms may
+differ while source color semantics remain common. The protocol makes no
+implicit promise of synchronized latching across independent CRTCs; any
+stronger presentation guarantee must be specified before this optional
+feature is advertised. Exact capability-query and root-to-ScreenRec mapping
+also remain future review items. Ordinary multiple RandR outputs on one
+ScreenRec remain one shared output-independent Surface.
 
 UnsubscribeWindow is recommended as a v1 operation. Context is screen-wide;
 requiring DestroyContext to stop one Window would unnecessarily revoke every
@@ -594,8 +618,10 @@ is tracked in X11Libre/xserver#4572.
    CancelPresentFrameMetadata behavior.
 6. CARD64 Context epoch, Surface token, Generation and Lease encodings,
    event masks, coalescing and ordering.
-7. V1 conditional PanoramiX/Xinerama support reporting and exact
-   QueryScreenCapabilities root-to-ScreenRec mapping.
+7. Future optional PanoramiX/Xinerama support: exact capability-query and
+   root-to-ScreenRec mapping, physical replica identity, and cross-CRTC
+   presentation guarantees. The v1 all-screen/all-or-nothing requirement is
+   owner-approved; omitting the feature entirely is conformant.
 8. FD-bearing request/reply schema, descriptor order/count, limits, Go
    binding behavior and DRI3-compatible transport ownership rules.
 9. Confirmation that the selected Xtrans connection supports the established
@@ -784,3 +810,26 @@ match/mismatch/duplicate/disconnect/Window-destroy cases, Context claim
 authorization, context-wide generation ordering, stale acquisition, Lease
 lifetime and FD publication failure. HDR execution remains behind XTS_HDR=1;
 when explicitly enabled, missing capability is a failure, not a skip.
+
+### 11.9 Optional PanoramiX/Xinerama compositor handoff
+
+**Owner-approved decision (2026-12-28):** PanoramiX/Xinerama compositor
+handoff is optional and may be omitted entirely from v1. A server that does
+not implement the complete logical multi-screen path must report compositor
+handoff unsupported and reject Context creation in PanoramiX mode. Root
+ownership aggregated across physical roots is not sufficient.
+
+If implemented in a later phase, support is all-screen and all-or-nothing:
+every participating ScreenRec and every physical Window replica must be
+supported; one client-visible logical Surface maps to a complete physical
+member set; each logical Generation is one deterministic bundle; acquire and
+release operate on the complete bundle. A failure before FD publication rolls
+back every member. If any FD may have escaped, quarantine the entire logical
+Generation. No subset support or partial publication is allowed. Per-Screen
+output transforms may differ while source color semantics remain common.
+No synchronized cross-CRTC latch guarantee is implied; the exact timing
+contract must be decided before advertising the optional feature.
+
+The current server implementation is explicitly fail-closed in PanoramiX
+mode. The future aggregate Surface/Generation/Lease implementation, exact
+capability/root mapping and cross-CRTC timing contract remain deferred.
