@@ -119,8 +119,11 @@ with zero padding. Numeric identifiers and exact record header remain open.
 
 Capability is end-to-end and connection-specific. In particular, advertise
 FD handoff only if this ScreenRec/backend is capable and the actual connection
-supports the tested descriptor transport. PanoramiX/Xinerama multi-ScreenRec
-handoff is explicitly unsupported in v1. A server must not expose raw DRM
+supports the tested descriptor transport. PanoramiX/Xinerama multi-ScreenRec handoff is conditional: advertise it only
+when Composite Xinerama routing is active and the compositor owns every
+participating physical root. Otherwise report it as unsupported and reject
+Context creation. The exact root-to-ScreenRec capability mapping remains open.
+A server must not expose raw DRM
 property IDs, FourCC values as color-space identifiers, or kernel-private
 enum values.
 
@@ -266,9 +269,9 @@ a server-side rejected/tombstone state that makes the next Present fail
 closed. The latter avoids a per-frame round trip but needs explicit cleanup
 and cancellation semantics. This choice remains open for review.
 
-The exact authorization/negotiation mechanism for the compositor role remains
-open. A normal application must not be able to submit final composed-frame
-metadata on behalf of the compositor.
+The compositor role uses the owner-approved server-side Composite manual
+root-subwindow ownership policy in §11.3. A normal application must not be able
+to submit final composed-frame metadata on behalf of the compositor.
 
 ### 5.4 Fail-closed v1 presentation boundary
 
@@ -591,8 +594,8 @@ is tracked in X11Libre/xserver#4572.
    CancelPresentFrameMetadata behavior.
 6. CARD64 Context epoch, Surface token, Generation and Lease encodings,
    event masks, coalescing and ordering.
-7. V1 PanoramiX/Xinerama unsupported reporting and exact root-to-ScreenRec
-   behavior.
+7. V1 conditional PanoramiX/Xinerama support reporting and exact
+   QueryScreenCapabilities root-to-ScreenRec mapping.
 8. FD-bearing request/reply schema, descriptor order/count, limits, Go
    binding behavior and DRI3-compatible transport ownership rules.
 9. Confirmation that the selected Xtrans connection supports the established
@@ -710,8 +713,9 @@ epoch. ReleaseBuffer names the Context epoch and Lease, not the Context or
 Window XID, so an outstanding Lease remains releasable after Context
 destruction. No identity value wraps or is reused during its validity epoch.
 
-Include UnsubscribeWindow in v1: the Context claim is screen-wide, and
+Recommend UnsubscribeWindow for v1: the Context claim is screen-wide, and
 DestroyContext is too broad a substitute for stopping one Window stream.
+Final inclusion remains an open review decision as stated in §6.1.
 
 ### 11.5 Feature discovery and errors
 
